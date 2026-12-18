@@ -1,0 +1,372 @@
+INSTRUCCIONES PARA LA IA LOCAL QUE VIVE EN LA PC
+================================================
+
+Este archivo es el manual de operación para la IA local que atenderá esta
+computadora (Control X / Facebook). Léelo completo antes de tocar nada.
+
+ORDEN DE LECTURA
+----------------
+1. README.md ......................... cómo funciona todo el proyecto
+2. docs/CUENTAS-Y-CONTRASENAS.md ..... cuentas de usuario y baúl de contraseñas
+3. docs/GUIA-MIGRACION-200-CUENTAS.txt  puesta en marcha en PC nueva
+4. docs/SUBIR-A-GITHUB.md ............ publicar el proyecto en un repo nuevo
+5. Este archivo ...................... reglas y libro de operación diaria
+
+
+CONTEXTO EN 60 SEGUNDOS
+-----------------------
+- Proyecto: automatización local de Likes/reacciones en Facebook (y Likes en X)
+  desde teléfonos Android por ADB. Node.js puro (22+), sin dependencias npm.
+- puente.js expone dos paneles/API solo en loopback:
+    Facebook: http://127.0.0.1:8788
+    X:        http://127.0.0.1:8787
+- CXT Group Control debe estar abierto: entrega la lista de teléfonos por
+  WebSocket (ws://127.0.0.1:22223) y el adb.exe.
+- En Facebook se trabaja sobre la app nativa com.facebook.katana con
+  adb/UIAutomator. En X se usa Brave (CDP) y Firefox (accesibilidad/ADB).
+- Los runners (scripts/fb-runner.js y scripts/x-runner.js) leen la cola, lanzan
+  el lote por la API, reintentan y llevan el conteo.
+- watch-batch.js vigila el lote de Facebook, imprime avance cada 2 minutos y
+  avisa por Telegram (opcional).
+- scripts/fb-coverage.js mantiene el ledger global cuenta x publicación en
+  scripts/fb-coverage.json (local, NO va al repo).
+
+
+REGLA DE ORO SOBRE SECRETOS
+---------------------------
+NUNCA subas al repositorio, ni pegues en el chat, ni imprimas en logs:
+  - scripts/.fb-passwords.key            (llave local)
+  - scripts/fb-passwords.enc.json        (baúl de contraseñas cifrado)
+  - scripts/fb-password-rejected.json    (cuentas rechazadas)
+  - scripts/fb-password-live.json        (estado de espera de contraseñas)
+  - scripts/fb-coverage.json, fb-ledger.*, fb-live.jsonl, fb-state*.json,
+    fb-stuck.json, fb-batch-current.json (estos dos últimos pueden variar;
+    los respaldos *-backup-*, *-before-*, *.bak* tampoco)
+  - scripts/registro-*, reporte-*, fb-report-*.md, validation-accounts.json
+  - history.json, *.log, devices-map.json
+El .gitignore ya los excluye. No uses "git add -f" con ellos.
+
+
+REGLAS QUE NO SE ROMPEN
+-----------------------
+1. NO agregues cuentas, perfiles ni "@usuario" fijos en devices.json, en el
+   código ni en las peticiones. No existe el campo "profile" en la config.
+   Las cuentas se leen del selector de perfiles de cada teléfono en cada corrida.
+2. NO crees cuentas ni perfiles. Las cuentas las agrega una persona en los
+   teléfonos, en oleadas, y quedan con la sesión abierta.
+3. NO intentes saltar checkpoints, 2FA, captchas ni verificaciones de identidad.
+   Si Facebook pide verificación, el flujo no toca nada y omite la cuenta.
+4. Las contraseñas se manejan SOLO con el baúl cifrado local:
+   scripts/fb-password.js / GUARDAR-CONTRASENA.bat / PONER-CONTRASENA.bat /
+   IMPORTAR-CONTRASENAS.bat. Nunca las escribas en archivos del repo, chat,
+   documentación, cola, logs ni con "adb input text".
+5. No muestres ni leas en voz alta el contenido de fb-passwords.enc.json,
+   .fb-passwords.key, fb-password-live.json ni fb-password-rejected.json.
+6. No borres ni edites a mano: history.json, fb-state.json, fb-stuck.json,
+   fb-coverage.json, fb-queue.json, fb-batch-current.json, fb-live.jsonl,
+   devices.json.bak-*. Si hay que cambiarlos, usa los scripts o respalda antes.
+7. SIEMPRE guarda el avance del lote en el ledger antes de vaciar, cambiar o
+   reemplazar la cola (ver SALVAGE Y REPORTE).
+8. No dejes procesos duplicados: un solo puente, un solo fb-runner.js y un
+   solo watch-batch.js. Si hay que reiniciar, detén y verifica.
+9. No reescribas la lógica de los flujos (src/facebook, src/firefox, src/brave)
+   a ciegas. Si algo falla, configura, diagnostica y reporta antes de parchear.
+10. No toques archivos personales del usuario (Documentos, Descargas, OneDrive).
+11. Los paneles/API son solo loopback y sin autenticación: no los expongas.
+12. No inventes números: si no se pudo confirmar, se reporta "NO CONFIRMADO".
+
+
+CÓMO FUNCIONA LA AUTOMATIZACIÓN (RESUMEN)
+-----------------------------------------
+Puente:
+  iniciar-facebook.bat  -> CX_ROLE=facebook, CX_DEVICES_FILE=devices-facebook.json,
+                           puerto 8788, guardian-cpu.ps1.
+  iniciar-x.bat         -> CX_ROLE=x, devices-x.json, puerto 8787.
+  iniciar.bat           -> ambos puertos (desarrollo).
+  Arranque manual:
+    $env:CX_ROLE='facebook'
+    $env:CX_DEVICES_FILE='devices-facebook.json'
+    $env:CX_MAX_SLOTS='20'
+    $env:CX_FB_PASSWORD_WAIT_MS='60000'
+    node puente.js --no-open
+
+Equipos:
+  devices.json / devices-facebook.json / devices-x.json guardan por número (#N de
+  CXT): platform, browser, maxAccounts, navMode. Se configuran por rango con:
+    node scripts\setup-devices.js --x 21-40 --fb 1-20
+  Auditoría del pool de cuentas (puente libre, sin lote):
+    node scripts\capacity.js --target 200
+
+Cola de Facebook (scripts/fb-queue.json): array de objetos
+  { "url", "author", "text", "fingerprint", "reactions", "reactionMode" }
+  - Reels: https://www.facebook.com/reel/<id>/   (share/r/... se resuelve a eso)
+  - share/v o fb.watch: se resuelven; si es reel, se usa /reel/<id>/
+  - Stories/fotos: se conserva el share/p/... original o m.facebook.com/story.php
+  - Posts de páginas resueltos: https://www.facebook.com/<pagina>/posts/<id>
+  - author/text/fingerprint anclan la publicación correcta en el feed.
+  - Reacción por defecto: { "Like": 100 } con reactionMode "percent".
+  - Mezcla: { "Like": 80, "Love": 20 } con reactionMode "percent".
+  - Si una cuenta ya tiene Like o cualquier reacción se omite (no se cambia
+    salvo CX_FB_REACTION_REPLACE=1). Haha/Wow/Sad/Angry solo si se piden.
+
+Runner de Facebook (scripts/fb-runner.js):
+  - Lee la cola, toma hasta 20 publicaciones con confirmados < CX_FB_GOAL.
+  - Espera a que el puente esté libre y lanza la pasada principal (fbloop).
+  - Recolecta log -> actualiza fb-state.json y fb-coverage.json.
+  - Reintenta cuentas pendientes hasta CX_FB_ROUNDS rondas.
+  - Si falta y no hay pendientes, hace una pasada sin tope.
+  - Las publicaciones que llegan a la meta SALEN de la cola.
+  - Las agotadas se mueven a scripts/fb-stuck.json con su conteo final.
+  - El avance se cuenta por URL y por cuenta normalizada (sin acentos,
+    minúsculas). La misma cuenta en dos teléfonos cuenta una vez.
+  - skipPairs: el runner manda al flujo los pares ya cubiertos en el ledger
+    (confirmed/already/skipped) para que no vuelva a abrir esos posts.
+
+Vigilante (watch-batch.js):
+    $env:CX_WATCH_GOAL='200'; node scripts\watch-batch.js
+  Imprime cada 2 min: restantes=N confirmados=a/b/... ledger=... stuck=...
+  Lee fb-batch-current.json, fb-state.json, fb-live.jsonl y opcionalmente
+  notifica por Telegram (credenciales en %APPDATA%\opencode-telegram-bot\.env;
+  nunca en el repo).
+
+Configuración estándar de lote grande ("con todo" / lo más rápido):
+  Puente:  CX_ROLE=facebook, CX_DEVICES_FILE=devices-facebook.json,
+           CX_MAX_SLOTS=20, CX_FB_PASSWORD_WAIT_MS=60000
+  Runner:  CX_BASE=http://127.0.0.1:8788, CX_FB_GOAL=200, CX_FB_ROUNDS=8,
+           CX_FB_DEVICES=1-20, CX_FB_CONC=20, CX_MAX_SLOTS=20,
+           CX_FB_PER_DEVICE=-1, CX_FB_PACE=0-0, CX_FB_PASSWORD_WAIT_MS=60000
+  Vigía:   CX_WATCH_GOAL=200
+  (Los .bat de inicio usan valores más conservadores; los lotes grandes se
+  lanzaron con estas variables de entorno.)
+
+
+USUARIOS Y CONTRASEÑAS: CÓMO FUNCIONA Y QUÉ DEBES HACER
+-------------------------------------------------------
+A) QUÉ ES UN USUARIO
+   - No hay login de usuario para el panel ni para la API (loopback, sin auth).
+   - "Usuarios" = cuentas de Facebook ya iniciadas en la app de cada teléfono
+     (selector de perfiles) y cuentas de X en Brave/Firefox.
+   - El sistema NO tiene nombres fijos ni crea cuentas: lee el selector en cada
+     corrida. Si agregan o cambian una cuenta en el teléfono, la usa sola.
+   - Nombre normalizado: sin acentos, minúsculas, espacios simples. Es la clave
+     del conteo y del ledger.
+
+B) EL BAÚL CIFRADO (opcional)
+   - Archivos locales: scripts/fb-passwords.enc.json (baúl AES-256-GCM) y
+     scripts/.fb-passwords.key (llave aleatoria de 32 bytes).
+   - JUNTOS descifran las contraseñas. NUNCA van al repo ni se comparten.
+     Si se migra de PC, se copian JUNTOS por un medio seguro (USB cifrado o
+     gestor de contraseñas) y se pegan en control-x\scripts\ en la PC nueva.
+   - Sin baúl el sistema funciona con las sesiones ya abiertas; las cuentas que
+     pidan contraseña se omiten o quedan esperando según configuración.
+   - Comandos (la contraseña se escribe oculta, nunca se imprime):
+       node scripts\fb-password.js set "Nombre Exacto"
+       node scripts\fb-password.js list
+       node scripts\fb-password.js remove "Nombre Exacto"
+       node scripts\fb-password.js pending
+       node scripts\fb-password.js import archivo.txt
+     o los .bat de la raíz: GUARDAR-CONTRASENA.bat, PONER-CONTRASENA.bat,
+     IMPORTAR-CONTRASENAS.bat.
+   - Importar TXT: líneas "Nombre<sep>contraseña" o
+     "Nombre<sep>correo<sep>contraseña" (sep = tabulador, | o ;).
+     Borra el TXT después de importar.
+   - Candidatas: el baúl guarda bajo __candidates__ una lista de contraseñas
+     alternativas (se administran con src/facebook/passwords.js:
+     getCandidates()/setCandidates([...])). NO pongas su valor real en el repo,
+     chat ni docs. Al pedir contraseña, el flujo prueba PRIMERO la guardada de
+     la cuenta y DESPUÉS las candidatas; la que funcione se guarda sola como
+     contraseña de esa cuenta.
+   - Verificar estado sin leer secretos:
+       node -e "const p=require('./src/facebook/passwords');console.log(p.listEntries().length,'cuentas;',p.getCandidates().length,'candidatas')"
+
+C) QUÉ PASA CUANDO UNA CUENTA PIDE CONTRASEÑA EN UN LOTE
+   1. loginAccountOnScreen detecta la pantalla de login de Meta y el nombre.
+   2. tryStoredLogin prueba guardada + candidatas:
+      - Si sale el diálogo "Contraseña incorrecta", lo cierra con Aceptar
+        (dismissWrongPasswordDialog) y prueba la siguiente.
+      - Si pide verificación/checkpoint/cuenta suspendida: NO toca nada y omite.
+      - Si está en el selector de perfiles: no toca y devuelve el motivo.
+      - Si acierta y era candidata, la guarda en el baúl.
+   3. Si ninguna funciona: escribe la cuenta en
+      scripts/fb-password-rejected.json y la omite ("contraseña guardada
+      rechazada; se omite para corregirla").
+   4. Si no hay contraseña útil: waitForManualLogin deja el equipo esperando
+      ("esperando contraseña manual (no se toca la pantalla)") hasta
+      CX_FB_PASSWORD_WAIT_MS (mínimo 60000 ms; por defecto 15 min).
+      - Mientras espera, cada ~8 s revisa si alguien guardó la contraseña en el
+        baúl y la intenta sola, sin reiniciar el lote.
+      - Si una persona la escribe a mano en el teléfono, solo continúa si el
+        feed abierto es LA MISMA cuenta; si abrió otra, reporta mismatch y no
+        sigue con otra cuenta.
+      - Al expirar el tiempo, omite la cuenta y sigue con otra.
+      - CX_FB_SKIP_PASSWORD=1 omite de inmediato sin esperar.
+   5. Sesión caducada: reloginSameProfile cierra/abre Facebook y vuelve al mismo
+      perfil; si aparece login, usa el baúl.
+
+D) QUÉ DEBES HACER TÚ (IA LOCAL) CON USUARIOS Y CONTRASEÑAS
+   - Si el usuario pide guardar/cambiar una contraseña: NO la recibas en el chat.
+     Pídele ejecutar GUARDAR-CONTRASENA.bat (o PONER-CONTRASENA.bat si hay lote
+     corriendo) y escribirla en la consola oculta.
+   - Si hay cuentas esperando contraseña durante un lote:
+       node scripts\fb-password.js pending
+     muestra cuáles y en qué equipo; captura con PONER-CONTRASENA.bat o set.
+     El lote las toma en segundos. Si el usuario no quiere esperar, deja que
+     expire CX_FB_PASSWORD_WAIT_MS o relanza con CX_FB_SKIP_PASSWORD=1.
+   - Si hay cuentas rechazadas: revisa scripts/fb-password-rejected.json (local),
+     corrige con remove + set, o déjalas omitidas. No intentes checkpoints.
+   - No toques la pantalla del teléfono mientras el equipo espera contraseña;
+     no escribas contraseñas por adb.
+   - No leas, imprimas ni pegues el contenido del baúl, la llave ni los archivos
+     de estado de contraseñas.
+   - Nunca subas esos archivos a GitHub. Si el usuario pide "subir todo",
+     recuérdale que el baúl y la llave quedan fuera por seguridad.
+   - Si el usuario pide "cómo va la contraseña de X cuenta", revisa si está en
+     fb-password-rejected.json / fb-password-live.json y reporta el estado
+     (esperando, rechazada, corregida) sin mostrar la contraseña.
+
+
+LIBRO DE OPERACIÓN SEGÚN LO QUE PIDA EL USUARIO
+-----------------------------------------------
+Los pedidos típicos del usuario son en español coloquial. Interpretación:
+
+1) "dale a esta publicación" / "igual dale a esta" (con una o más URLs)
+   - Si la automatización está detenida: reemplaza la cola por la(s) nueva(s)
+     publicación(es) (respalda fb-queue.json, fb-batch-current.json y
+     fb-state.json antes), limpia logs de la corrida anterior si se va a
+     empezar de cero (fb-live.jsonl, fb-ledger.*, fb-password-live.json,
+     fb-ledger.csv) y arranca puente + runner + vigilante.
+   - Si ya hay un lote corriendo y solo pide agregar sin quitar nada: la nueva
+     va al FRENTE y las anteriores se conservan detrás. Para que entre de
+     inmediato, detén el lote (guarda avance primero), agrega al frente y
+     reinicia; si no, el runner la toma al siguiente ciclo.
+   - Reacción por defecto: 100% Like. Si pide mezcla, usa reactions/reactionMode
+     "percent". Meta por defecto en lotes grandes: 200 (CX_FB_GOAL=200).
+   - Resuelve primero la URL (shares cortos) con scripts\fb-add-links.js o
+     resolveFacebookUrl para conocer autor/texto y confirmar que es la
+     publicación correcta. Si dos enlaces resuelven al mismo story_fbid, es la
+     misma publicación: no la dupliques y avisa al usuario.
+   - Al terminar de lanzar, responde con la lista de publicaciones en cola y la
+     configuración (meta, equipos, concurrencia, pausas).
+
+2) "detén la automatización completa" / "detén todo por completo"
+   - POST http://127.0.0.1:8788/api/stop
+   - Espera ~5 s, mata los node.exe cuyo CommandLine coincida con
+     puente\.js|fb-runner\.js|watch-batch\.js.
+   - Espera ~2 s y verifica: sin procesos y puertos 8787 y 8788 cerrados.
+   - Salva el avance del lote al ledger (ver SALVAGE Y REPORTE) y reporta.
+   - No borres la cola ni los archivos de estado salvo que el usuario lo pida.
+
+3) "detén la publicación/las publicaciones, llegaron a su meta, ahora dale a
+   esta(s)" (una o más URLs nuevas)
+   - Detén todo y salva avance del lote actual (ledger + reporte de conteos).
+   - Respaldar fb-queue.json, fb-batch-current.json y fb-state.json con sufijo
+     de fecha antes de escribir.
+   - Reemplaza la cola con la(s) nueva(s) publicación(es) y deja fb-state.json
+     con confirmed inicializado para esas URLs (sin arrastrar las viejas).
+   - Limpia logs de corrida (fb-live.jsonl, fb-ledger.json, fb-ledger.csv,
+     fb-password-live.json) y arranca puente, espera 8788, arranca runner y
+     vigilante.
+   - Reporta los conteos finales de las anteriores y anuncia las nuevas.
+
+4) "detén todas las publicaciones, llegaron a su meta" (sin nuevas)
+   - Detén todo, salva avance, respalda, vacía la cola ([]), vacía
+     fb-batch-current.json ([]), verifica procesos/puertos cerrados y reporta
+     los conteos finales de cada publicación.
+
+5) "¿cómo va?"
+   - Lee la última línea de watch-batch.js, el log del runner y/o calcula
+     summaryFor del ledger; responde rápido con restantes/confirmados por post.
+
+6) Meta especial ("superar me divierte", "llegar a X likes", etc.)
+   - Si es "superar me divierte": mide las reacciones reales del post en un
+     dispositivo (abrir el post, tocar los iconos de reacción a la derecha
+     ~x=975-1000, y=1752 en el equipo #1 1080x2220, luego el desplegable
+     ~540,250 muestra el conteo por reacción; NO toques el contador izquierdo
+     ~134,1753 porque alterna Like). Calcula cuántos Likes nuevos hacen falta y
+     pon CX_FB_GOAL a ese número; detén al alcanzarlo y verifica en dispositivo.
+   - Para metas concretas, ajusta CX_FB_GOAL/CX_WATCH_GOAL y reporta.
+
+7) "hazlo lo más rápido posible" / "con todo"
+   - Usa la configuración estándar de lote grande (arriba): 20 en paralelo,
+     pausas 0-0 ms, todas las cuentas, ronda 8, meta 200, espera de contraseña
+     60000 ms.
+
+SALVAGE Y REPORTE (OBLIGATORIO ANTES DE TOCAR LA COLA)
+-------------------------------------------------------
+El avance en vivo del lote está en scripts/fb-live.jsonl. Para pasarlo al
+ledger global y obtener los conteos finales (ejecuta desde la carpeta del repo):
+
+  node -e "const fs=require('fs');const cov=require('C:/AI Engine/control-x/scripts/fb-coverage.js');const q=JSON.parse(fs.readFileSync('C:/AI Engine/control-x/scripts/fb-queue.json','utf8'));const f='C:/AI Engine/control-x/scripts/fb-live.jsonl';const entries=fs.existsSync(f)?fs.readFileSync(f,'utf8').split(/\r?\n/).filter(Boolean).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(Boolean):[];const c=cov.load(q);cov.applyEntries(c,entries,'2000-01-01T00:00:00.000Z',q);cov.save(c,q);for(const p of q){const s=cov.summaryFor(c,[p]);console.log(p.url,'confirmados:',s.confirmed,'ya tenian:',s.already,'cubiertas:',s.confirmed+s.already,'pendientes:',s.pending,'fallidas:',s.failed);}"
+
+Cada publicación se reporta con:
+  confirmados (Like aplicado y verificado)
+  ya tenían (ya tenían Like/reacción)
+  cubiertas = confirmados + ya tenían
+  pendientes (sin confirmar, se reintentarían)
+  fallidas (fallo técnico)
+Y el total del lote. No redondees ni inventes.
+
+Si vas a empezar una corrida nueva desde cero y ya guardaste el avance, puedes
+limpiar los logs de corrida: fb-live.jsonl, fb-ledger.json, fb-ledger.csv,
+fb-password-live.json (no borres fb-coverage.json: es el ledger global).
+
+
+PROBLEMAS FRECUENTES
+--------------------
+/api/devices 503                 CXT Group Control cerrado: ábrelo.
+"sin dispositivos"               Rangos mal: setup-devices.js o CX_FB_DEVICES.
+"No encontré el menú de Facebook"  App cerrada/pantalla inesperada: se reintenta.
+"Like no confirmada"             No suma; esa cuenta queda pendiente y se reintenta.
+Cuenta pide contraseña          Se auto-llena con el baúl si hay contraseña;
+                                 si no, espera a que se guarde con
+                                 PONER-CONTRASENA.bat o expira y se omite.
+"contraseña guardada rechazada; se omite para corregirla"
+                                 Corregir con remove + set; revisar
+                                 fb-password-rejected.json.
+"sesión caducada, se omite"      Se cierra/abre la app; si persiste, revisar
+                                 la cuenta en el teléfono.
+"RELOGIN equipo ..."            Reinicio automático de Facebook para volver al
+                                 mismo perfil; normal, no intervenir.
+"No se pudo recuperar una cuenta valida; se detiene el equipo"
+                                 Revisar ese teléfono; el lote sigue en otros.
+"Ninguna cuenta coincide con la selección"  Se reintenta en otra ronda.
+"Batería al N%: conecta el móvil"  Aviso; conectar cargador antes de lotes largos.
+Publicación en fb-stuck.json     Ya no hay cuentas nuevas posibles; agregar
+                                 cuentas y volver a poner la URL en la cola (el
+                                 avance se conserva).
+El puente se cerró               Reiniciar el .bat; el avance está en
+                                 fb-state.json y en el ledger.
+El contador se quedó corto       Algunos reels no exponen el número de reacciones
+                                 en la UI; verificar en dispositivo.
+
+
+PUBLICAR EN UN REPOSITORIO NUEVO / MIGRAR A OTRA PC
+---------------------------------------------------
+- El repositorio nuevo debe ser PRIVADO. El proyecto ya está inicializado en
+  Git con rama main, commit inicial y .gitignore seguro.
+- Antes de subir, revisa que git ls-files no muestre el baúl, la llave, logs,
+  reportes ni respaldos.
+- Pasos detallados: docs/SUBIR-A-GITHUB.md.
+- En la PC nueva:
+    git clone https://github.com/UlisesG13/Control-X-Facebook.git "C:\AI Engine\control-x"
+    cd "C:\AI Engine\control-x"
+    node scripts\setup-devices.js --x 1-20 --fb 21-40   (ajusta rangos a CXT)
+  Requisitos: Node 22+, CXT Group Control abierto (adb).
+  El baúl (fb-passwords.enc.json + .fb-passwords.key) NO viene en el repo: si
+  se quiere usar, copiarlo aparte por medio seguro a scripts\ y verificar el
+  conteo.
+- Flujo recomendado en PC nueva:
+    node scripts\capacity.js --target 200      (con el puente libre)
+    abrir panel 8788, cargar cola, iniciar runner con la meta deseada.
+- docs/GUIA-MIGRACION-200-CUENTAS.txt y docs/CUENTAS-Y-CONTRASENAS.md tienen el
+  detalle completo.
+
+CHECKLIST FINAL PARA LA IA
+--------------------------
+[ ] ¿Leí README.md, CUENTAS-Y-CONTRASENAS.md y este archivo?
+[ ] ¿Sé que las cuentas viven en los teléfonos y NO en la configuración?
+[ ] ¿Manejo el baúl solo con fb-password.js / .bat y nunca muestro secretos?
+[ ] ¿Guardé el avance al ledger ANTES de vaciar o cambiar la cola?
+[ ] ¿Verifiqué que no quedan procesos ni puertos abiertos tras detener?
+[ ] ¿Reporté conteos verificados por publicación y no inventé números?
+[ ] ¿Revisé que el repo no incluya baúl, llave, respaldos, logs ni reportes?

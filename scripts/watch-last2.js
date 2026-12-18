@@ -1,0 +1,137 @@
+'use strict';
+
+// Vigila las dos últimas publicaciones con meta 190 y sin esperas de contraseña.
+
+const fs = require('fs');
+const path = require('path');
+
+const BASE = __dirname;
+const QUEUE = path.join(BASE, 'fb-queue.json');
+const STUCK = path.join(BASE, 'fb-stuck.json');
+const STATE = path.join(BASE, 'fb-state.json');
+const LOG = path.join(BASE, 'runner.log');
+
+const URLS = [
+  'https://www.facebook.com/share/r/1JTyPpzMaJ/',
+  'https://www.facebook.com/share/r/1CZi4YC2mm/'
+];
+
+const GOAL = 190;
+const started = Date.now();
+const MAX_MS = 5 * 60 * 60 * 1000;
+let lastProgress = 0;
+
+function read(p, fallback) {
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (e) { return fallback; }
+}
+
+function stateCounts() {
+  const s = read(STATE, {}) || {};
+  const c = s.confirmed || {};
+  return URLS.map(u => ({ url: u, n: Array.isArray(c[u]) ? c[u].length : 0 }));
+}
+
+function stuckUrls() {
+  const a = read(STUCK, []);
+  return (Array.isArray(a) ? a : []).filter(x => x && URLS.includes(x.url)).map(x => x.url);
+}
+
+function readEnv(file) {
+  const out = {};
+  if (!fs.existsSync(file)) return out;
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = /^([A-Z0-9_]+)=(.*)$/.exec(line);
+    if (!m) continue;
+    let v = m[2].trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    out[m[1]] = v;
+  }
+  return out;
+}
+
+const envFile = path.join(process.env.APPDATA || path.join(require('os').homedir(), 'AppData', 'Roaming'), 'opencode-telegram-bot', '.env');
+const env = readEnv(envFile);
+const token = env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN;
+const chatId = env.TELEGRAM_ALLOWED_USER_ID || process.env.TELEGRAM_ALLOWED_USER_ID;
+
+async function sendTelegram(text) {
+  if (!token || !chatId) throw new Error('faltan credenciales de Telegram');
+  const r = await fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ chat_id: String(chatId), text: String(text).slice(0, 4096) }),
+    signal: AbortSignal.timeout(20000)
+  });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.description || 'sendMessage falló');
+}
+
+function logTail(n) {
+  try {
+    const lines = fs.readFileSync(LOG, 'utf8').split(/\r?\n/).filter(Boolean);
+    return lines.slice(-n);
+  } catch (e) { return []; }
+}
+
+async function summary(reason) {
+  const q = read(QUEUE, []) || [];
+  const counts = stateCounts();
+  const stuck = stuckUrls();
+  const remaining = URLS.filter(u => q.some(x => x.url === u));
+  console.log('=== FIN VIGILANCIA: ' + reason + ' ===');
+  console.log('duracion_min=' + Math.round((Date.now() - started) / 60000));
+  console.log('cola_restante=' + remaining.length);
+  for (const c of counts) console.log('confirmados=' + c.n + ' ' + c.url);
+  console.log('stuck=' + JSON.stringify(stuck));
+  console.log('--- runner.log (últimas 15) ---');
+  for (const l of logTail(15)) console.log(l);
+
+  const resumen = 'Lote últimas 2 terminado (' + reason + ').\n' +
+    counts.map((c, i) => 'Post ' + (i + 1) + ': ' + c.n + '/190').join('\n') + '\n' +
+    (remaining.length ? 'Aún en cola: ' + remaining.length + '\n' : '') +
+    (stuck.length ? 'En stuck: ' + stuck.length + '\n' : '') +
+    'Revisa la sesión de OpenCode para el informe completo.';
+  try { await sendTelegram(resumen); } catch (e) { console.log('Telegram fin: ' + e.message); }
+}
+
+(async () => {
+  console.log('Vigilancia últimas 2 iniciada. Meta=' + GOAL + ' por publicación.');
+
+  try {
+    await sendTelegram('Últimas 2 publicaciones en marcha: meta 190 cada una, todas las cuentas.\n' +
+      'Modo sin espera: si una cuenta pide contraseña, se omite y se pasa a la siguiente.\n' +
+      'Te aviso al terminar.');
+  } catch (e) {
+    console.log('Telegram inicio: ' + e.message);
+  }
+
+  for (;;) {
+    const q = read(QUEUE, []) || [];
+    const qUrls = q.map(x => x.url);
+    const counts = stateCounts();
+    const stuck = stuckUrls();
+    const remaining = URLS.filter(u => qUrls.includes(u));
+    const allCounted = counts.every(c => c.n >= GOAL);
+
+    if (Date.now() - lastProgress > 120000) {
+      lastProgress = Date.now();
+      console.log(new Date().toISOString() + ' restantes=' + remaining.length +
+        ' confirmados=' + counts.map(c => c.n).join('/') + ' stuck=' + stuck.length);
+    }
+
+    if (remaining.length === 0 || allCounted) {
+      await new Promise(r => setTimeout(r, 15000));
+      await summary(allCounted ? 'las 2 con 190+ confirmados' : 'las 2 fuera de la cola');
+      process.exit(0);
+    }
+    if (Date.now() - started > MAX_MS) {
+      await summary('tiempo máximo alcanzado');
+      process.exit(0);
+    }
+    await new Promise(r => setTimeout(r, 10000));
+  }
+})().catch(async e => {
+  console.error('ERROR watcher: ' + e.message);
+  await summary('error del vigilante');
+  process.exit(1);
+});

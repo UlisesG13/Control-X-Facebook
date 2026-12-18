@@ -1,0 +1,73 @@
+﻿# Dependencias y archivos de sistema
+node_modules/
+Thumbs.db
+desktop.ini
+.env
+.env.*
+agent.conf
+queue.db
+*.etapa*
+*.ui-*
+*.prep*
+
+# Logs e historial local
+*.log
+history.json
+
+# Estado local de ejecución (no es código)
+scripts/*-state.json
+scripts/fb-state*.json
+scripts/fb-stuck.json
+scripts/fb-only*.json
+scripts/fb-live.jsonl
+scripts/fb-ledger.json
+scripts/fb-ledger.csv
+scripts/fb-ledger-backup-*.json
+scripts/fb-password-live.json
+scripts/fb-password-rejected*.json
+scripts/fb-password-needed.json
+scripts/fb-password-import-report.json
+scripts/fb-coverage.json
+scripts/fb-coverage-*.json
+scripts/fb-coverage-report.json
+scripts/preflight-report.json
+scripts/validation-accounts.json
+
+# Cola y lotes: se conserva la cola actual; los respaldos históricos no se suben
+scripts/fb-queue-*.json
+!scripts/fb-queue.json
+scripts/fb-queue.json.bak
+scripts/fb-batch-*.json
+!scripts/fb-batch-current.json
+
+# Respaldos y copias
+*.bak
+*.bak-*
+scripts/*-backup-*
+scripts/*-before-*
+devices.json.bak-*
+devices-map.json
+
+# Reportes con nombres de cuentas / actividad (se regeneran localmente)
+scripts/registro-*.csv
+scripts/registro-*.json
+scripts/reporte-*.csv
+scripts/reporte-*.json
+scripts/fb-report-*.md
+scripts/fb-report-last.md
+scripts/fb-report-*.csv
+scripts/fb-report-*.json
+scripts/report-*.json
+scripts/report-*.csv
+informe-lote20.txt
+lote-eri-reporte.txt
+
+# Baúl de contraseñas y llaves: NUNCA subir a GitHub
+scripts/.fb-passwords.key
+scripts/fb-passwords.enc.json
+scripts/fb-passwords*.json
+*.key
+*.pem
+*.p12
+*.pfx
+*.keystore

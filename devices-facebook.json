@@ -1,0 +1,132 @@
+{
+  "1": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "2": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "3": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "4": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "5": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "6": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "7": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "8": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "9": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "10": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "11": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "12": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "13": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "14": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "15": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "16": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "17": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "18": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "19": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "20": {
+    "platform": "facebook",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "defaults": {
+    "platform": "facebook",
+    "browser": "brave",
+    "browsers": [
+      "brave",
+      "firefox"
+    ],
+    "maxAccounts": 0,
+    "navMode": "direct"
+  }
+}

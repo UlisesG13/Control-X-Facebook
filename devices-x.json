@@ -1,0 +1,132 @@
+{
+  "21": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "22": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "23": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "24": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "25": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "26": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "27": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "28": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "29": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "30": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "31": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "32": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "33": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "34": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "35": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "36": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "37": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "38": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "39": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "40": {
+    "platform": "x",
+    "browser": "brave",
+    "maxAccounts": 0,
+    "navMode": "direct"
+  },
+  "defaults": {
+    "platform": "x",
+    "browser": "brave",
+    "browsers": [
+      "brave",
+      "firefox"
+    ],
+    "maxAccounts": 0,
+    "navMode": "direct"
+  }
+}

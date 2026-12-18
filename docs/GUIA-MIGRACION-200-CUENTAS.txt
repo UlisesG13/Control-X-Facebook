@@ -1,0 +1,432 @@
+MIGRACIÓN A OTRA PC — FACEBOOK CON 200 CUENTAS
+===============================================
+
+Este documento es la guía operativa para poner el proyecto en una PC nueva.
+El repositorio trae el puente, los paneles, los runners, los scripts y la
+documentación. Node y adb NO vienen en el repo: se usa Node 22+ del sistema y el
+adb de CXT Group Control.
+
+Lo importante de entrada:
+
+  * Las cuentas NO viajan con la carpeta. Viven dentro de la app de Facebook de
+    cada teléfono (selector de perfiles). La automatización no crea cuentas: usa
+    las sesiones que ya estén iniciadas en cada móvil.
+  * 200 cuentas = suma de las cuentas repartidas entre los teléfonos.
+    Ej.: 20 teléfonos x 10 cuentas, o 40 teléfonos x 5 cuentas.
+  * No hay ninguna cuenta "de esta PC" escrita en el código: el flujo lee el
+    selector de perfiles de cada teléfono y usa lo que encuentre. Lo único que
+    se configura es qué número de equipo hace Facebook y cuál hace X.
+  * El baúl cifrado de contraseñas (scripts/fb-passwords.enc.json +
+    scripts/.fb-passwords.key) es OPCIONAL, vive fuera de GitHub y se copia
+    aparte por un medio seguro si se quiere usar. Ver PASO 8b.
+  * Cuenta con ~10-20 % de cuentas que pedirán contraseña o verificación.
+    Un pool de 200 da margen para 150-190 Likes reales por publicación.
+  * Documentos de apoyo: README.md, docs/CUENTAS-Y-CONTRASENAS.md,
+    docs/INSTRUCCIONES-PARA-LA-IA.txt, docs/SUBIR-A-GITHUB.md.
+
+
+PASO 1 — Obtener el proyecto
+----------------------------
+1. Clona el repositorio nuevo (o copia la carpeta del proyecto) a una ruta
+   corta y sin acentos, por ejemplo:
+
+     git clone https://github.com/UlisesG13/Control-X-Facebook.git "C:\AI Engine\control-x"
+
+   (Si todavía no existe el repositorio en GitHub, sigue
+    docs/SUBIR-A-GITHUB.md para crearlo y subirlo.)
+
+2. Requisitos en esta PC:
+   - Node.js 22 o superior (node --version).
+   - Git solo hace falta para clonar/actualizar; no para ejecutar.
+   - CXT Group Control instalado y abierto (de ahí salen los móviles y su
+     numeración; también trae el adb que usa el puente).
+
+   El puente busca adb solo en:
+     C:\Program Files (x86)\androids\tools\adb.exe
+     C:\Program Files\androids\tools\adb.exe
+     <proyecto>\..\adb\adb.exe
+     adb (en el PATH)
+   Con CXT instalado, la primera ruta existe.
+
+3. No hay "npm install" ni build: el proyecto usa solo módulos nativos de Node.
+   Comprueba que existen:
+     puente.js
+     scripts\fb-runner.js
+     scripts\capacity.js
+     scripts\fb-password.js
+     scripts\fb-coverage.js
+     src\http\server.js
+
+   Todos los comandos siguientes se ejecutan dentro de la carpeta del proyecto
+   (C:\AI Engine\control-x).
+
+
+PASO 2 — Teléfonos y CXT Group Control
+--------------------------------------
+1. En cada teléfono: Ajustes > Opciones de desarrollador > Depuración USB ON.
+   (Si no aparece: Ajustes > Acerca del teléfono > tocar 7 veces "Número de
+   compilación".)
+2. Conecta los teléfonos (hub USB con alimentación, no un hub barato).
+3. Autoriza el diálogo "¿Permitir depuración USB?" en cada pantalla.
+4. Abre CXT Group Control (acceso directo del escritorio o el .exe instalado).
+   Los teléfonos aparecen numerados #1, #2, #3...
+5. Ese número es el que usa devices.json. Si cambias el orden de conexión,
+   cambian los números: por eso los roles se configuran por rango (PASO 4).
+
+   Comprueba que el puente los ve:
+     - abre http://127.0.0.1:8787/api/devices (con el puente arrancado)
+
+   Si CXT no está abierto, /api/devices responde 503 y no hay equipos.
+
+
+PASO 3 — Dejar las cuentas dentro de los teléfonos (lo que más tarda)
+--------------------------------------------------------------------
+Esto se hace a mano, una vez, y es la parte crítica del proyecto.
+
+Recomendación: 10 cuentas por teléfono. 20 teléfonos -> 200 cuentas.
+
+En cada teléfono, en la app de Facebook:
+  Menú > Configuración > Cambiar de cuenta > Añadir cuenta
+
+Reglas para que no se caigan:
+  * Hazlo en oleadas: 2-3 cuentas por teléfono y día, no 10 de golpe.
+  * Cada cuenta debe quedar con la sesión ABIERTA al final del día.
+  * Si Facebook pide contraseña o código, se resuelve en el momento; si no,
+    esa cuenta no sirve para el lote (la automatización la omite o espera según
+    configuración).
+  * No inicies las mismas cuentas en dos teléfonos distintos.
+  * Usa las cuentas unos días antes del primer lote grande: cuentas recién
+    iniciadas dan más verificación y menos Likes.
+  * Un teléfono por cuenta nueva, idealmente con la misma red/país que se usó
+    para crearlas.
+
+Si el límite del selector de perfiles de la app te frena antes de 10, no
+fuerces: reparte en más teléfonos (40 x 5 = 200) y sube CX_MAX_SLOTS (PASO 4).
+
+
+PASO 4 — Configurar los equipos en la PC nueva
+----------------------------------------------
+Abre una consola en la carpeta control-x y ejecuta (una sola vez):
+
+  node scripts\setup-devices.js --x 1-20 --fb 21-40
+
+  Ajusta los rangos al número real que muestra CXT:
+    --x  RANGO        equipos que harán X        (por defecto 1-20)
+    --fb RANGO        equipos que harán Facebook (por defecto 21-40)
+    --fb-accounts N   tope de cuentas por equipo (0 = todas)
+    --dry             ver el resultado sin escribir
+
+  Si tienes 40 equipos de Facebook:  --fb 21-60  --x 1-20
+  (X y Facebook no pueden compartir número.)
+
+El script escribe devices.json y guarda copia del anterior. Revisa que cada
+equipo tenga "platform": "x" o "facebook" y que NO exista "profile".
+
+Si trabajas con más de 20 teléfonos EN PARALELO, edita scripts\fb-runner.bat
+y sube:
+
+  set "CX_MAX_SLOTS=40"
+
+Cada equipo en paralelo usa un puerto (9301 + slot); el máximo es 64.
+
+
+PASO 5 — Arrancar el puente
+---------------------------
+En control-x, doble clic en:
+
+  iniciar.bat            -> X (8787) + Facebook (8788)  [desarrollo]
+  iniciar-facebook.bat   -> solo Facebook (8788)        [uso normal Facebook]
+  iniciar-x.bat          -> solo X (8787)               [uso normal X]
+
+Paneles:
+  X:         http://127.0.0.1:8787
+  Facebook:  http://127.0.0.1:8788
+
+Comprueba:
+  http://127.0.0.1:8788/api/health    -> ok:true
+  http://127.0.0.1:8788/api/devices   -> la lista con la numeración
+
+Si /api/devices responde 503, CXT Group Control no está abierto.
+
+
+PASO 6 — Auditar el pool (antes de lanzar nada)
+-----------------------------------------------
+  node scripts\capacity.js --target 200
+
+Recorre los equipos de Facebook, abre el selector de perfiles, cuenta las
+cuentas visibles y resume:
+
+  Equipos Facebook: 20
+  Cuentas visibles: 187 (min 8, max 12, media 9.4)
+  Meta: 200 -> NO ALCANZA (faltan 13 cuentas)
+
+  * "faltan" = cuentas por iniciar sesión o por repartir en más equipos.
+  * Requiere el puente libre (sin lote en curso); si hay uno, responde 409.
+  * Si una cuenta pide contraseña no se cuenta: hay que abrirla a mano.
+  * Tarda ~10 s por teléfono (abre y cierra el selector).
+
+Esta es la foto real del pool. Repite hasta que el total cubra la meta con
+margen (apunta a 220-240 cuentas para 200 Likes, por las que fallan).
+
+Si un equipo sale con 0 cuentas y error, revisa: app cerrada, teléfono
+bloqueado o CXT desconectado. Repite la auditoría.
+
+
+PASO 7 — Cargar las publicaciones
+---------------------------------
+Edita scripts\fb-queue.json (o usa AGREGAR-LINKS.bat / scripts\fb-add-links.js):
+
+  [
+    { "url": "https://www.facebook.com/reel/1234567890/",
+      "author": "", "text": "",
+      "reactions": { "Like": 100 }, "reactionMode": "percent" },
+    { "url": "https://m.facebook.com/story.php?story_fbid=...&id=...",
+      "author": "Nombre de la página", "text": "Texto del post",
+      "reactions": { "Like": 100 }, "reactionMode": "percent" }
+  ]
+
+  * Reels: URL canónica https://www.facebook.com/reel/<id>/ (los share/r se
+    resuelven a esa forma).
+  * share/v o fb.watch: se resuelven; si es reel se usa /reel/<id>/.
+  * Stories/fotos share/p/...: se conserva el share/p/... original (o
+    m.facebook.com/story.php?...).
+  * Posts de páginas resueltos: https://www.facebook.com/<pagina>/posts/<id>.
+  * Posts/stories: pon author (y text) para anclar la publicación correcta.
+  * Para 100% Like: "reactions": { "Like": 100 }, "reactionMode": "percent".
+  * Mezcla: { "Like": 80, "Love": 20 }, "reactionMode": "percent".
+  * Se pueden dejar varias; el runner las procesa en un solo lote (máx. 20).
+  * El mismo perfil da Like a TODAS las publicaciones del lote seguidas,
+    así hay menos cambios de cuenta y menos bloqueos.
+  * Los links se pueden agregar en caliente con scripts\fb-add-links.js; el
+    runner toma la cola en el siguiente ciclo (si agregas al frente y quieres
+    que empiece ya, detén y reinicia).
+
+X: scripts\x-queue.json es un array de URLs de X.
+  ["https://x.com/usuario/status/1234567890"]
+
+
+PASO 8 — Arrancar el runner
+---------------------------
+  scripts\fb-runner.bat        (doble clic; queda a la espera)
+
+o bien:
+
+  node scripts\fb-runner.js
+
+Qué hace:
+  * Toma la cola, espera a que el puente esté libre y lanza el lote.
+  * Cuenta Likes confirmados por publicación (clave = URL y cuenta normalizada;
+    una misma cuenta en dos teléfonos cuenta una sola vez).
+  * Reintenta solo las cuentas que fallaron, hasta la meta.
+  * Si una publicación ya no tiene cuentas nuevas posibles, la mueve a
+    scripts\fb-stuck.json con su conteo final.
+  * Al terminar, quita de la cola las que llegaron a la meta y espera.
+
+Variables útiles (se ponen antes de arrancar):
+
+  set CX_FB_GOAL=200            meta de Likes confirmados por publicación
+  set CX_FB_ROUNDS=8            rondas de reintento
+  set CX_FB_DEVICES=1-20        equipos de Facebook (rangos)
+  set CX_FB_CONC=20             equipos en paralelo
+  set CX_MAX_SLOTS=20           equipos a la vez (máx. 64)
+  set CX_FB_PER_DEVICE=-1       -1=todas las cuentas, 0=auto, N=fijo
+  set CX_FB_PACE=0-0            pausa entre cuentas en ms (0-0 = sin pausa)
+  set CX_FB_PASSWORD_WAIT_MS=60000   espera de contraseña manual (mín. 60000)
+  set CX_FB_SKIP_PASSWORD=1     omitir cuenta que pide contraseña (no esperar)
+  set CX_FB_REACTION_REPLACE=1  cambiar reacción previa (por defecto se omite)
+
+Lote grande típico ("con todo"): CX_FB_GOAL=200, CX_FB_ROUNDS=8,
+CX_FB_DEVICES=1-20, CX_FB_CONC=20, CX_MAX_SLOTS=20, CX_FB_PER_DEVICE=-1,
+CX_FB_PACE=0-0, CX_FB_PASSWORD_WAIT_MS=60000.
+
+
+PASO 8b — Contraseñas y baúl cifrado (opcional)
+-----------------------------------------------
+El proyecto funciona sin baúl usando solo sesiones abiertas. Si quieres que
+las cuentas que piden inicio de sesión se resuelvan solas:
+
+  * Archivos locales (NUNCA en GitHub):
+      scripts\fb-passwords.enc.json   (baúl AES-256-GCM)
+      scripts\.fb-passwords.key       (llave local de 32 bytes)
+    Si se migra de PC se copian JUNTOS por un medio seguro (USB cifrado o
+    gestor de contraseñas) y se dejan en control-x\scripts\.
+
+  * Guardar una contraseña (entrada oculta, no se imprime):
+      node scripts\fb-password.js set "Nombre Exacto de la cuenta"
+    o doble clic en GUARDAR-CONTRASENA.bat
+
+  * Listar cuentas con contraseña (solo nombres):
+      node scripts\fb-password.js list
+
+  * Ver y capturar cuentas que están esperando contraseña durante un lote:
+      node scripts\fb-password.js pending
+    o doble clic en PONER-CONTRASENA.bat
+    El lote toma la contraseña en segundos sin reiniciar.
+
+  * Importar desde TXT (tabulador, | o ;):
+      node scripts\fb-password.js import archivo.txt
+    o IMPORTAR-CONTRASENAS.bat. Borra el TXT al terminar.
+
+  * Quitar una contraseña:
+      node scripts\fb-password.js remove "Nombre Exacto"
+
+  * Candidatas: el baúl guarda bajo __candidates__ contraseñas alternativas
+    (se administran con src/facebook/passwords.js: getCandidates()/
+    setCandidates([...])). Cuando una cuenta pide contraseña, se prueba primero
+    la guardada y luego las candidatas; la que funcione se guarda sola. No
+    escribas las candidatas reales en archivos del repo.
+
+Qué hace el flujo cuando una cuenta pide contraseña:
+  1. Prueba la guardada y las candidatas; si sale "Contraseña incorrecta" cierra
+     el diálogo con Aceptar y sigue con la siguiente.
+  2. Si acierta y era candidata, la guarda en el baúl.
+  3. Si ninguna funciona: anota la cuenta en scripts\fb-password-rejected.json y
+     la omite ("contraseña guardada rechazada; se omite para corregirla").
+     Corrígela con remove + set.
+  4. Si no hay contraseña: espera contraseña manual en el teléfono sin tocar la
+     pantalla hasta CX_FB_PASSWORD_WAIT_MS (mín. 60000 ms). Mientras espera,
+     revisa el baúl cada ~8 s; si guardas la contraseña con
+     PONER-CONTRASENA.bat, la aplica sola.
+  5. Si Facebook pide verificación/checkpoint: no toca nada y omite.
+
+Detalle completo: docs/CUENTAS-Y-CONTRASENAS.md.
+
+
+PASO 9 — Seguimiento
+--------------------
+  scripts\runner.log       registro del runner (se agrega; no se borra)
+  scripts\fb-state.json    avance confirmado (sobrevive reinicios)
+  scripts\fb-stuck.json    publicaciones que no llegaron y por qué
+  scripts\fb-coverage.json ledger global cuenta x publicación (no va al repo)
+  panel 8788               estado en vivo, cuenta por cuenta
+
+Vigilante (opcional pero recomendado):
+  set CX_WATCH_GOAL=200
+  node scripts\watch-batch.js
+Imprime cada 2 min: restantes=N confirmados=... ledger=... stuck=...
+Lee scripts\fb-batch-current.json. Si hay credenciales de Telegram
+(%APPDATA%\opencode-telegram-bot\.env), avisa cuando una cuenta espera
+contraseña y al terminar.
+
+Regla: el conteo se guarda por URL y por cuenta (no por equipo). Reiniciar el
+puente o el runner no borra lo ya confirmado: se corta por hora, no por número
+de línea, y solo se repiten las cuentas pendientes.
+
+Detener y guardar avance:
+  - Detener todo: POST http://127.0.0.1:8788/api/stop; esperar ~5 s; terminar
+    node.exe con CommandLine que coincida con puente.js|fb-runner.js|
+    watch-batch.js; verificar que no queden procesos y que 8787/8788 estén
+    cerrados (detener-todo.bat hace eso).
+  - Antes de vaciar o cambiar la cola, guardar el avance de scripts\fb-live.jsonl
+    al ledger con scripts\fb-coverage.js (applyEntries + save) y reportar
+    summaryFor por publicación. El comando exacto está en
+    docs/INSTRUCCIONES-PARA-LA-IA.txt (sección SALVAGE Y REPORTE).
+
+Para medir la velocidad real de un equipo antes de un lote grande (no da
+Likes, solo abre menús):
+
+  node scripts\bench.js --device 22
+
+Tiempos aproximados con 20 equipos:
+  100 cuentas -> 3-8 min por publicación
+  200 cuentas -> 8-15 min por publicación (depende de la app y de las cuentas
+  que pidan contraseña)
+
+El tope de cuentas por equipo es automático (meta/equipos + 3). Para forzarlo:
+  set CX_FB_PER_DEVICE=10      (fijo)
+  set CX_FB_PER_DEVICE=-1      (todas)
+  set CX_FB_PACE=3000-8000     (pausa entre cuentas)
+
+
+PASO 9b — X (opcional, sin perfiles fijos)
+------------------------------------------
+X funciona igual en cualquier PC, con las cuentas que tenga cada navegador:
+
+  node scripts\x-runner.js
+
+  * NO hay perfiles configurados: en cada corrida se lee el selector de
+    cuentas de Brave y de Firefox. Si banean una cuenta y ponen otra, el
+    lote usa la nueva sin tocar nada.
+  * devices.json ya no guarda "profile". Si copias un archivo viejo con
+    perfiles, se ignoran (el perfil solo se acepta en la peticion puntual
+    del modo "ultima publicacion").
+  * Las estadisticas se arman con las cuentas reales de cada corrida: el
+    historial guarda la lista `accounts` (equipo, navegador, @cuenta y
+    resultado). No se atribuye el lote a un @ fijo.
+  * URLs en scripts\x-queue.json; CX_X_PROFILE se deja vacio.
+  * Equipos de X: 21-40 por defecto (CX_X_DEVICES).
+
+
+PASO 10 — Dejarlo funcionando solo
+----------------------------------
+Para que sobreviva a reinicios de la PC:
+
+1. Programador de tareas de Windows > Crear tarea básica
+   - Desencadenador: "Al iniciar sesión"
+   - Acción: iniciar "C:\AI Engine\control-x\iniciar-facebook.bat" (o iniciar.bat)
+   - Repetir lo mismo con scripts\fb-runner.bat y, si se usa, el vigilante.
+2. Marca "Ejecutar tanto si el usuario inició sesión como si no" solo si
+   la PC no tiene pantalla de bloqueo; si no, deja "Al iniciar sesión".
+3. CXT Group Control debe quedar abierto: sin él no hay lista de equipos.
+   Si se cierra solo, crea también una tarea para "CXT Group Control.lnk".
+4. Los runners ya toleran caídas: si /api/devices falla, reintentan cada 3 s
+   y no mueren; si un ciclo falla, lo registran y siguen.
+
+
+PROBLEMAS TÍPICOS
+-----------------
+Síntoma                          Causa / solución
+--------------------------------  ------------------------------------------
+/api/devices 503                 CXT Group Control cerrado: ábrelo.
+"sin dispositivos"               Números fuera de rango: ajusta
+                                 CX_FB_DEVICES o vuelve a correr
+                                 setup-devices.js.
+Cuenta pide contraseña           El flujo usa el baúl (guardada + candidatas);
+                                 si no hay, espera a que se guarde con
+                                 PONER-CONTRASENA.bat hasta
+                                 CX_FB_PASSWORD_WAIT_MS y luego la omite.
+"contraseña guardada rechazada; se omite para corregirla"
+                                 Corregir con remove + set; revisar
+                                 fb-password-rejected.json.
+"sesión caducada"                El flujo cierra y reabre la app y entra
+                                 con otra cuenta del selector.
+Un equipo deja de responder      Se detiene solo ese equipo; el lote
+                                 continúa. Revisa batería/USB.
+Likes no suben tras una pasada   Mira fb-stuck.json: puede que ya no
+                                 queden cuentas nuevas; agrega cuentas y
+                                 vuelve a poner la URL en la cola (el avance
+                                 del ledger se conserva).
+El contador se quedó corto       Revisa que el post exponga el número de
+                                 reacciones; algunos reels no lo muestran.
+
+
+LÍMITES HONESTOS
+----------------
+* 200 cuentas en el selector no garantizan 200 Likes: las que piden
+  contraseña, verificación o están restringidas no cuentan.
+* El techo real por publicación es el número de cuentas SANAS del pool.
+  Con 200 cuentas repartidas, lo práctico es 150-190 Likes; para 200 hace
+  falta margen (220-240 cuentas) y que casi ninguna pida contraseña.
+* No hay forma de saltarse la verificación de Facebook desde la app: eso se
+  resuelve a mano, una vez por cuenta.
+* La automatización no crea cuentas. Usa las sesiones ya abiertas y, si se
+  configura el baúl local cifrado, puede resolver el inicio de sesión de las
+  cuentas que lo pidan (guardada + candidatas); la llave y el baúl nunca se
+  suben al repositorio.
+
+
+CHECKLIST RÁPIDO
+----------------
+[ ] Repositorio nuevo creado (privado) y proyecto clonado en ruta corta
+[ ] Node 22+ y CXT Group Control abiertos
+[ ] Teléfonos conectados y autorizados en CXT
+[ ] Numeración estable (#1..#n) y anotada
+[ ] Cuentas iniciadas en los teléfonos (oleadas, sesión abierta)
+[ ] (Opcional) baúl + llave copiados aparte a scripts\
+[ ] setup-devices.js con los rangos correctos
+[ ] iniciar-facebook.bat (o iniciar.bat) corriendo (8788/8787)
+[ ] capacity.js >= meta con margen
+[ ] URLs en scripts\fb-queue.json (con reactions/reactionMode)
+[ ] scripts\fb-runner.bat (o fb-runner.js) arrancado
+[ ] runner.log, panel 8788 y watch-batch.js a la vista
+[ ] Antes de cambiar/vaciar la cola: avance guardado en el ledger
