@@ -66,7 +66,8 @@ node scripts\fb-runner.js
 
 - Lee `scripts/fb-queue.json`: array de objetos
   `{ "url", "author", "text", "fingerprint", "reactions", "reactionMode" }`.
-- Toma **todas** las publicaciones pendientes (hasta 20 por lote) y las procesa
+- Toma **todas** las publicaciones pendientes (hasta `CX_FB_MAX_BATCH` por lote;
+  20 por defecto, máximo 60) y las procesa
   en **un solo lote**: cada perfil aplica las reacciones de todas seguidas
   (menos cambios de cuenta y menos bloqueos).
 - Cuenta las reacciones confirmadas por publicación (clave = URL y cuenta
@@ -100,6 +101,8 @@ node scripts\fb-runner.js
 | `CX_FB_REACTIONS` | `like` | reacción por defecto del lote |
 | `CX_FB_CANARY` | `0` | solo N cuentas por equipo y termina (prueba controlada) |
 | `CX_FB_ONLY_FILE` | *(vacío)* | JSON `{ "equipo": ["Cuenta", ...] }` con cuentas puntuales |
+| `CX_FB_MAX_BATCH` | `20` | máximo de publicaciones por pasada (hasta 60; olas masivas: `50`) |
+| `CX_FB_WAIT_HOURS` | `12` | espera máxima por pasada antes de cortar la espera (horas) |
 | `CX_LOG_FILE`, `CX_LOG_MAX` | — | log en vivo y máximo de líneas en memoria (`20000`) |
 
 Ejemplo de `fb-queue.json`:

@@ -194,7 +194,8 @@ Edita scripts\fb-queue.json (o usa AGREGAR-LINKS.bat / scripts\fb-add-links.js):
   * Posts/stories: pon author (y text) para anclar la publicación correcta.
   * Para 100% Like: "reactions": { "Like": 100 }, "reactionMode": "percent".
   * Mezcla: { "Like": 80, "Love": 20 }, "reactionMode": "percent".
-  * Se pueden dejar varias; el runner las procesa en un solo lote (máx. 20).
+  * Se pueden dejar varias; el runner las procesa en un solo lote (máx.
+    CX_FB_MAX_BATCH, 20 por defecto; el puente acepta hasta 60).
   * El mismo perfil da Like a TODAS las publicaciones del lote seguidas,
     así hay menos cambios de cuenta y menos bloqueos.
   * Los links se pueden agregar en caliente con scripts\fb-add-links.js; el
@@ -234,6 +235,7 @@ Variables útiles (se ponen antes de arrancar):
   set CX_FB_PASSWORD_WAIT_MS=60000   espera de contraseña manual (mín. 60000)
   set CX_FB_SKIP_PASSWORD=1     omitir cuenta que pide contraseña (no esperar)
   set CX_FB_REACTION_REPLACE=1  cambiar reacción previa (por defecto se omite)
+  set CX_FB_MAX_BATCH=50        publicaciones por pasada (20 por defecto; máx. 60)
 
 Lote grande típico ("con todo"): CX_FB_GOAL=200, CX_FB_ROUNDS=8,
 CX_FB_DEVICES=1-20, CX_FB_CONC=20, CX_MAX_SLOTS=20, CX_FB_PER_DEVICE=-1,

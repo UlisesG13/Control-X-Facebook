@@ -39,6 +39,12 @@ const ONLY_FILE = String(process.env.CX_FB_ONLY_FILE || '').trim();
 // Canario: procesa solo N cuentas por equipo y termina. Sirve para confirmar
 // que el Like y la publicacion son correctos antes del lote completo.
 const CANARY = process.env.CX_FB_CANARY != null ? Math.max(1, Number(process.env.CX_FB_CANARY) || 1) : 0;
+// Tamaño máximo de lote por pasada. El puente acepta hasta 60 publicaciones
+// en un mismo fbloop; para olas masivas se sube con CX_FB_MAX_BATCH (ej. 50).
+const MAX_BATCH = Math.max(1, Math.min(60, Number(process.env.CX_FB_MAX_BATCH || 20) || 20));
+// Espera máxima por pasada (horas). Una ola de 40-45 publicaciones puede tardar
+// varias horas; con 4 h se cortaría la espera antes de que termine la pasada.
+const WAIT_HOURS = Math.max(1, Number(process.env.CX_FB_WAIT_HOURS || 12) || 12);
 
 // Ritmo entre cuentas (opcional): CX_FB_PACE="3000-8000".
 const PACE = (() => {
@@ -261,7 +267,8 @@ function moveToStuck(posts, state, reason) {
 async function main() {
   log('--- FB runner listo (meta ' + GOAL + ', equipos ' +
     (process.env.CX_FB_DEVICES || '1-20') + ', tope ' +
-    (PER_DEVICE < 0 ? 'sin tope' : (PER_DEVICE || 'auto')) + ', cola: ' + QUEUE + ')');
+    (PER_DEVICE < 0 ? 'sin tope' : (PER_DEVICE || 'auto')) +
+    ', lote max ' + MAX_BATCH + ', cola: ' + QUEUE + ')');
   for (;;) {
     try {
       const posts = readPosts();
@@ -274,9 +281,9 @@ async function main() {
         : posts.filter(p => count(state, p.url) < GOAL);
       if (!pending.length) { await sleep(30000); continue; }
 
-      if (!(await waitIdle(8 * 3600 * 1000, 'fb'))) continue;
+      if (!(await waitIdle(WAIT_HOURS * 3600 * 1000, 'fb'))) continue;
 
-      const batch = pending.slice(0, 20);
+      const batch = pending.slice(0, MAX_BATCH);
       const startCount = {};
       for (const p of batch) startCount[p.url] = count(state, p.url);
 
@@ -290,7 +297,7 @@ async function main() {
       const runPass = async (list, only, cap, label) => {
         const t0 = new Date().toISOString();
         if (!(await pass(list, only, cap, coverage.skipPairs(cov)))) return false;
-        if (!(await waitIdle(4 * 3600 * 1000, label))) return false;
+        if (!(await waitIdle(WAIT_HOURS * 3600 * 1000, label))) return false;
         const entries = await logEntries();
         collect(entries, t0, list, state);
         coverage.applyEntries(cov, entries, t0, list);

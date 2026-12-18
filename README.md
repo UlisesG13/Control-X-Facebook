@@ -212,7 +212,8 @@ Cola: `scripts/fb-queue.json` (array de objetos). Campos:
 Ciclo continuo:
 
 1. Lee `scripts/fb-queue.json` y el estado (`scripts/fb-state.json`).
-2. Toma las publicaciones con confirmados < `CX_FB_GOAL` (máx. 20) y espera a
+2. Toma las publicaciones con confirmados < `CX_FB_GOAL` (máx. `CX_FB_MAX_BATCH`,
+   20 por defecto; el puente acepta hasta 60 por pasada) y espera a
    que el puente esté libre.
 3. Lanza la **pasada principal** (`/api/run` con `action: "fbloop"`): los
    equipos configurados recorren sus cuentas y aplican las reacciones de todas
@@ -470,6 +471,8 @@ columnas (`nombre <sep> correo <sep> contraseña`). Se ignoran encabezados como
 | `CX_FB_REACTIONS` | `like` | Reacción por defecto del lote |
 | `CX_FB_CANARY` | `0` | Procesa solo N cuentas por equipo y termina (prueba controlada) |
 | `CX_FB_ONLY_FILE` | *(vacío)* | JSON `{ "equipo": ["Cuenta", ...] }` con cuentas puntuales |
+| `CX_FB_MAX_BATCH` | `20` | Máximo de publicaciones por pasada (hasta 60; para olas de 40-45 usar `50`) |
+| `CX_FB_WAIT_HOURS` | `12` | Espera máxima por pasada antes de cortar la espera (horas) |
 | `CX_LOG_FILE`, `CX_LOG_MAX` | — | Ruta del log en vivo y líneas máximas en memoria (`20000`) |
 
 ### Puente / X

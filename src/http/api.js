@@ -203,7 +203,8 @@ async function handler(req, res, panel) {
         if (x && x.reactionMode) out.reactionMode = String(x.reactionMode);
         if (x && x.reactionRemainder) out.reactionRemainder = String(x.reactionRemainder);
         return out;
-      }).filter(x => x.url).slice(0, 20) : [];
+      }).filter(x => x.url).slice(0, Math.max(20, Math.min(100,
+        Number(process.env.CX_FB_MAX_BATCH || 60) || 60))) : [];
       const xPosts = isFb ? [] : [...new Set(rawPosts.map(x => String(x || '').trim())
         .map(u => u.replace(/[?#].*$/, '').replace(/\/photo\/\d+$/, '').replace(/\/$/, ''))
         .filter(Boolean))].slice(0, 40);

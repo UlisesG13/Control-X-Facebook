@@ -110,7 +110,8 @@ Cola de Facebook (scripts/fb-queue.json): array de objetos
     salvo CX_FB_REACTION_REPLACE=1). Haha/Wow/Sad/Angry solo si se piden.
 
 Runner de Facebook (scripts/fb-runner.js):
-  - Lee la cola, toma hasta 20 publicaciones con confirmados < CX_FB_GOAL.
+  - Lee la cola, toma hasta CX_FB_MAX_BATCH publicaciones con confirmados <
+  CX_FB_GOAL (20 por defecto; para olas masivas de 40-45 usar CX_FB_MAX_BATCH=50).
   - Espera a que el puente esté libre y lanza la pasada principal (fbloop).
   - Recolecta log -> actualiza fb-state.json y fb-coverage.json.
   - Reintenta cuentas pendientes hasta CX_FB_ROUNDS rondas.
@@ -134,7 +135,8 @@ Configuración estándar de lote grande ("con todo" / lo más rápido):
            CX_MAX_SLOTS=20, CX_FB_PASSWORD_WAIT_MS=60000
   Runner:  CX_BASE=http://127.0.0.1:8788, CX_FB_GOAL=200, CX_FB_ROUNDS=8,
            CX_FB_DEVICES=1-20, CX_FB_CONC=20, CX_MAX_SLOTS=20,
-           CX_FB_PER_DEVICE=-1, CX_FB_PACE=0-0, CX_FB_PASSWORD_WAIT_MS=60000
+           CX_FB_PER_DEVICE=-1, CX_FB_PACE=0-0, CX_FB_PASSWORD_WAIT_MS=60000,
+           CX_FB_MAX_BATCH=50 (solo olas masivas de 40-45 publicaciones)
   Vigía:   CX_WATCH_GOAL=200
   (Los .bat de inicio usan valores más conservadores; los lotes grandes se
   lanzaron con estas variables de entorno.)
