@@ -14,8 +14,9 @@ process.env.CX_BASE = process.env.CX_BASE || 'http://127.0.0.1:8788';
 //   puente se reinicia a mitad del lote, no se pierde ni se duplica nada.
 // - Cada pasada (principal, reintento, sin tope) se cuenta con SU propia
 //   lista de publicaciones: el índice [k/M] del log siempre se traduce bien.
-// - Tope adaptativo de cuentas por equipo para no dar Likes de más cuando la
-//   meta ya está cubierta; si aun así falta, hace una pasada sin tope.
+// - Tope adaptativo de cuentas por equipo cuando hay una meta de Likes; si no
+//   hay meta (GOAL=0, por defecto), trabaja con TODAS las cuentas de cada
+//   equipo hasta agotarlas y entonces la publicacion sale de la cola.
 // - Publicaciones sin cuentas nuevas pasan a scripts/fb-stuck.json.
 
 const path = require('path');
@@ -28,14 +29,23 @@ const QUEUE = path.join(__dirname, 'fb-queue.json');
 const STATE = path.join(__dirname, 'fb-state.json');
 const STUCK = path.join(__dirname, 'fb-stuck.json');
 // Conteo publico de reacciones por publicacion (se actualiza al revisar la UI
-// de la publicacion). Si existe, manda para la prioridad y la meta 150.
+// de la publicacion). Si existe, se usa para priorizar cuando hay meta.
 const PUBLIC_COUNTS = path.join(__dirname, 'fb-public-counts.json');
-const GOAL = Number(process.env.CX_FB_GOAL || 100);
-// Meta final opcional (ej. 200). Si FINAL_GOAL > GOAL se trabaja en dos fases:
-//   1) prioridad: solo publicaciones con menos de GOAL Likes, de menor a mayor;
-//   2) cuando TODAS llegan a GOAL, se reanudan todas hasta FINAL_GOAL con todas
-//      las cuentas faltantes.
-const FINAL_GOAL = Math.max(GOAL, Number(process.env.CX_FB_FINAL_GOAL || GOAL) || GOAL);
+// Meta de Likes por publicacion. 0 o vacio = SIN LIMITE: todas las cuentas.
+const parseGoal = (v) => {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return 0;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+};
+let GOAL = parseGoal(process.env.CX_FB_GOAL);
+const FINAL_RAW = parseGoal(process.env.CX_FB_FINAL_GOAL);
+// Si solo se define la meta final, se usa como meta unica.
+if (GOAL <= 0 && FINAL_RAW > 0) GOAL = FINAL_RAW;
+const FINAL_GOAL = Math.max(GOAL, FINAL_RAW);
+const UNLIMITED = GOAL <= 0; // sin meta de conteo: todas las cuentas
+// Dos fases opcionales (ej. 150 -> 200). Si FINAL_GOAL == GOAL es una fase.
+const TWO_PHASE = !UNLIMITED && FINAL_GOAL > GOAL;
 const CONC = Number(process.env.CX_FB_CONC || 0);
 const MAX_ROUNDS = Number(process.env.CX_FB_ROUNDS || 4);
 // 0 = tope automatico (meta/equipos + margen), >0 = fijo, -1 = todas.
@@ -205,6 +215,8 @@ function pendingFor(entries, baseT, k) {
 function perDeviceCap(devCount) {
   if (PER_DEVICE < 0) return 0;
   if (PER_DEVICE > 0) return PER_DEVICE;
+  // Sin meta (todas las cuentas): sin tope por equipo.
+  if (UNLIMITED) return 0;
   return Math.max(2, Math.ceil(GOAL / Math.max(1, devCount)) + BUFFER);
 }
 
@@ -286,10 +298,10 @@ function readPublicLikes() {
 }
 
 async function main() {
-  log('--- FB runner listo (meta ' + GOAL +
-    (FINAL_GOAL > GOAL ? ', final ' + FINAL_GOAL : '') + ', equipos ' +
-    (process.env.CX_FB_DEVICES || '1-20') + ', tope ' +
-    (PER_DEVICE < 0 ? 'sin tope' : (PER_DEVICE || 'auto')) +
+  log('--- FB runner listo (' +
+    (UNLIMITED ? 'sin limite: todas las cuentas' : 'meta ' + GOAL + (FINAL_GOAL > GOAL ? ', final ' + FINAL_GOAL : '')) +
+    ', equipos ' + (process.env.CX_FB_DEVICES || '1-20') + ', tope ' +
+    ((UNLIMITED && PER_DEVICE <= 0) || PER_DEVICE < 0 ? 'sin tope' : (PER_DEVICE || 'auto')) +
     ', lote max ' + MAX_BATCH + ', cola: ' + QUEUE + ')');
   for (;;) {
     try {
@@ -308,7 +320,7 @@ async function main() {
       let phase = 1;
       if (CANARY > 0) {
         pending = posts.slice(0, 20);
-      } else if (FINAL_GOAL > GOAL) {
+      } else if (TWO_PHASE) {
         // Fase 1: prioridad a las publicaciones con menos Likes reales (<GOAL),
         // de menor a mayor. Las que ya llegaron a GOAL esperan a la fase final.
         const below = posts
@@ -323,6 +335,10 @@ async function main() {
             .filter(p => count(state, p.url) < FINAL_GOAL)
             .sort((a, b) => likesOf(a) - likesOf(b) || count(state, a.url) - count(state, b.url));
         }
+      } else if (UNLIMITED) {
+        // Sin limite de Likes (por defecto): todo lo que este en la cola se
+        // trabaja con todas las cuentas de cada equipo.
+        pending = posts.slice();
       } else {
         pending = posts.filter(p => count(state, p.url) < FINAL_GOAL);
       }
@@ -330,20 +346,27 @@ async function main() {
 
       if (!(await waitIdle(WAIT_HOURS * 3600 * 1000, 'fb'))) continue;
 
-      const targetGoal = (FINAL_GOAL > GOAL && phase === 1) ? GOAL : FINAL_GOAL;
-      const removeDone = targetGoal >= FINAL_GOAL;
+      const targetGoal = (TWO_PHASE && phase === 1) ? GOAL : FINAL_GOAL;
+      const removeDone = UNLIMITED || targetGoal >= FINAL_GOAL;
       const goalReached = (p) => {
-        if (FINAL_GOAL > GOAL && phase === 1) {
+        // Sin limite: nunca se corta a mitad; al final salen de la cola como
+        // completadas despues de intentar todas las cuentas.
+        if (UNLIMITED) return false;
+        if (TWO_PHASE && phase === 1) {
           const v = publicLikes[p.url];
           if (Number.isFinite(v)) return v >= GOAL;
         }
         return count(state, p.url) >= targetGoal;
       };
       const batch = pending.slice(0, MAX_BATCH);
-      if (FINAL_GOAL > GOAL) {
+      if (TWO_PHASE) {
         log('fb: fase ' + phase + ' meta ' + targetGoal + ' - ' + batch.length +
           ' publicacion(es), de menor a mayor: ' +
           batch.map(p => (Number.isFinite(publicLikes[p.url]) ? 'pub ' + publicLikes[p.url] : 'int ' + count(state, p.url)) + ' ' + (p.author || p.url)).join(' | '));
+      } else if (UNLIMITED) {
+        log('fb: lote sin limite - ' + batch.length +
+          ' publicacion(es), todas las cuentas: ' +
+          batch.map(p => 'int ' + count(state, p.url) + ' ' + (p.author || p.url)).join(' | '));
       }
       const startCount = {};
       for (const p of batch) startCount[p.url] = count(state, p.url);
@@ -415,10 +438,11 @@ async function main() {
       }
 
       // Si falta y ya no hay cuentas pendientes, una pasada SIN tope antes de
-      // darla por agotada: el tope pudo dejar cuentas sin usar.
+      // darla por agotada: el tope pudo dejar cuentas sin usar. Sin meta
+      // (UNLIMITED) ya se trabajo sin tope desde el inicio.
       let entries = await logEntries();
       const short = batch.filter(p => !goalReached(p));
-      if (short.length) {
+      if (short.length && !UNLIMITED) {
         const noPending = short.filter(p => {
           const c = ctx.get(p.url);
           const logPending = c ? Object.keys(pendingFor(entries, c.baseT, c.k)).length : 0;
@@ -437,6 +461,9 @@ async function main() {
       for (const p of batch) {
         const n = count(state, p.url);
         log('fb: FINAL post=' + n + ' ' + p.url);
+        // Sin limite: ya se intentaron todas las cuentas (pasada + reintentos);
+        // la publicacion sale de la cola como completada.
+        if (UNLIMITED) { doneUrls.push(p.url); continue; }
         if (goalReached(p)) { doneUrls.push(p.url); continue; }
         const c = ctx.get(p.url);
         const logPending = c ? Object.keys(pendingFor(entries, c.baseT, c.k)).length : 0;
@@ -455,7 +482,8 @@ async function main() {
 
       if (doneUrls.length && removeDone) {
         writeJsonAtomic(QUEUE, readPosts().filter(p => !doneUrls.includes(p.url)));
-        log('fb: salieron ' + doneUrls.length + ' de la cola (meta ' + targetGoal + ')');
+        log('fb: salieron ' + doneUrls.length + ' de la cola (' +
+          (UNLIMITED ? 'todas las cuentas' : 'meta ' + targetGoal) + ')');
       } else if (doneUrls.length && !removeDone) {
         log('fb: ' + doneUrls.length + ' publicacion(es) llegaron a meta ' + targetGoal +
           ' (siguen en cola para la fase final ' + FINAL_GOAL + ')');

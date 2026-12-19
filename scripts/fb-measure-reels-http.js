@@ -1,6 +1,6 @@
 'use strict';
 // Mide Likes reales de los reels de la cola activa por HTTP (og:title), sin usar ADB.
-// Rapido para revisar reels antes de detenerlos; para posts/story usar fb-monitor-150.js.
+// Rapido para revisar reels; para posts/story usar fb-monitor.js.
 // Uso: node scripts\fb-measure-reels-http.js
 const fs = require('fs');
 const path = require('path');

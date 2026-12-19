@@ -1,17 +1,20 @@
 'use strict';
-// Monitor de reacciones reales visibles (contador publico) de la cola activa.
+// Monitor del contador publico real (reacciones visibles) de la cola activa.
 // - Reels: HTTP og:title (rapido, mismo dato publico que muestra Facebook).
 // - Posts/story/share: pantalla del equipo libre 192.168.1.100 (ADB, sin deslizar;
 //   verifica que el texto de la publicacion este en pantalla antes de leer).
-// Registra cada medicion en fb-registro-mediciones.jsonl y cada evento de meta 150
-// en fb-registro-eventos.jsonl + fb-registro-150.md.
+// Por defecto NO hay limite de Likes: solo mide y registra cada ronda en
+// fb-registro-mediciones.jsonl y fb-public-counts.json. Termina cuando cambia la
+// cola, cuando el runner escribe un evento nuevo (si se pasa --runner-out) o al
+// agotarse --max-min. Si se define CX_FB_GOAL>0, registra META_150 al alcanzarla
+// en fb-registro-eventos.jsonl + fb-registro-150.md y termina (modo opcional).
 // Uso:
-//   node scripts\fb-monitor-150.js --once
-//   node scripts\fb-monitor-150.js [--sleep=100 --max-min=75 --runner-out=<.out del runner>]
+//   node scripts\fb-monitor.js --once
+//   node scripts\fb-monitor.js [--sleep=100 --max-min=75 --runner-out=<.out del runner>]
 // Variables opcionales:
 //   CX_FB_MEASURE_DEVICE  equipo libre para pantalla (default 192.168.1.100:5555)
 //   CX_ADB                ruta de adb.exe (default C:\Program Files (x86)\androids\tools\adb.exe)
-//   CX_FB_GOAL            meta de Likes reales (default 150)
+//   CX_FB_GOAL            meta opcional de Likes reales (0 o vacio = sin limite)
 const fs = require('fs');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
@@ -23,7 +26,7 @@ const EV = DIR + 'fb-registro-eventos.jsonl';
 const MD = DIR + 'fb-registro-150.md';
 const ADB = process.env.CX_ADB || 'C:\\Program Files (x86)\\androids\\tools\\adb.exe';
 const DEV = process.env.CX_FB_MEASURE_DEVICE || '192.168.1.100:5555';
-const GOAL = Number(process.env.CX_FB_GOAL || 150) || 150;
+const GOAL = (() => { const n = Number(process.env.CX_FB_GOAL || 0); return Number.isFinite(n) && n > 0 ? Math.round(n) : 0; })();
 const args = process.argv.slice(2);
 const RUNNER_OUT = (args.find(a => a.startsWith('--runner-out=')) || '').split('=').slice(1).join('=') || process.env.CX_RUNNER_OUT || '';
 const ONCE = args.includes('--once');
@@ -181,8 +184,8 @@ function recordRound(queue, results, at) {
   let evPrev = '';
   try { evPrev = fs.readFileSync(EV, 'utf8'); } catch (e) { evPrev = ''; }
   if (!fs.existsSync(MD)) {
-    fs.writeFileSync(MD, '# Registro de publicaciones que alcanzan 150 Likes reales\n\n' +
-      'Contador publico visible de Facebook (medido por HTTP og:title en Reels y en pantalla del equipo 100 para posts/story).\n\n' +
+    fs.writeFileSync(MD, '# Registro de publicaciones que alcanzan la meta de Likes reales\n\n' +
+      'Contador publico visible de Facebook (medido por HTTP og:title en Reels y en pantalla del equipo 100 para posts/story). Solo se usa si CX_FB_GOAL>0.\n\n' +
       '| Fecha UTC | Pagina | Likes reales | Publicacion | Evento |\n|---|---|---:|---|---|\n', 'utf8');
   }
   const hits = [];
@@ -190,12 +193,13 @@ function recordRound(queue, results, at) {
     if (r.likes == null) continue;
     appendLine(MED, { t: at, url: r.url, author: r.author, likes: r.likes, fuente: r.fuente, txt: r.txt || '' });
     counts[r.url] = { likes: r.likes, at };
-    if (r.likes >= GOAL) {
-      const already = evPrev.includes('"tipo":"META_150","url":' + JSON.stringify(r.url));
+    if (GOAL > 0 && r.likes >= GOAL) {
+      const tipo = 'META_' + GOAL;
+      const already = evPrev.includes('"tipo":' + JSON.stringify(tipo) + ',"url":' + JSON.stringify(r.url));
       if (!already) {
-        appendLine(EV, { t: at, tipo: 'META_150', url: r.url, author: r.author, likes: r.likes, fuente: r.fuente });
+        appendLine(EV, { t: at, tipo, url: r.url, author: r.author, likes: r.likes, fuente: r.fuente });
         const urlOk = String(r.url).replace(/\|/g, '%7C');
-        fs.appendFileSync(MD, `| ${at} | ${r.author || ''} | **${r.likes}** | ${urlOk} | META 150 ALCANZADA |\n`, 'utf8');
+        fs.appendFileSync(MD, `| ${at} | ${r.author || ''} | **${r.likes}** | ${urlOk} | META ${GOAL} ALCANZADA |\n`, 'utf8');
         hits.push(r);
       }
     }
@@ -250,7 +254,7 @@ function runnerEventsSeen(initCount) {
     const lines = fs.readFileSync(RUNNER_OUT, 'utf8').split(/\r?\n/);
     if (lines.length <= initCount) return '';
     const nuevo = lines.slice(initCount).join('\n');
-    const m = nuevo.match(/fb: lote de [^\n]*|fb: reintento [^\n]*|fb: salieron [^\n]*|a fb-stuck\.json[^\n]*|fb: COBERTURA [^\n]*|fb: sin avance[^\n]*/);
+    const m = nuevo.match(/fb: lote de [^\n]*|fb: lote sin limite[^\n]*|fb: reintento [^\n]*|fb: salieron [^\n]*|a fb-stuck\.json[^\n]*|fb: COBERTURA [^\n]*|fb: sin avance[^\n]*/);
     return m ? m[0].trim() : '';
   } catch (e) { return ''; }
 }
@@ -261,7 +265,7 @@ function runnerAlive() {
   } catch (e) { return true; }
 }
 (async () => {
-  if (ONCE) { const { hits } = await round(); console.log(hits.length ? 'META 150 NUEVA: ' + hits.map(h => h.author + ' ' + h.likes + ' ' + h.url).join(' | ') : 'sin nuevas metas 150'); return; }
+  if (ONCE) { const { hits } = await round(); console.log(hits.length ? 'META ' + GOAL + ' NUEVA: ' + hits.map(h => h.author + ' ' + h.likes + ' ' + h.url).join(' | ') : (GOAL > 0 ? 'sin nuevas metas ' + GOAL : 'medicion registrada (sin limite de Likes)')); return; }
   const initQ = queueKey(readJson(Q, []));
   let initLines = 0;
   try { initLines = RUNNER_OUT ? fs.readFileSync(RUNNER_OUT, 'utf8').split(/\r?\n/).length : 0; } catch (e) { initLines = 0; }
@@ -270,7 +274,7 @@ function runnerAlive() {
     let out;
     try { out = await round(); } catch (e) { console.log('error en ronda: ' + e.message); await sleep(20000); continue; }
     if (out.hits.length) {
-      console.log('EVENTO META 150: ' + out.hits.map(h => h.author + '=' + h.likes + ' ' + h.url).join(' | '));
+      console.log('EVENTO META ' + GOAL + ' ALCANZADA: ' + out.hits.map(h => h.author + '=' + h.likes + ' ' + h.url).join(' | '));
       return;
     }
     const q = readJson(Q, []) || [];

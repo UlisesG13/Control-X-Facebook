@@ -1,7 +1,9 @@
 'use strict';
 
-// Vigila el lote actual (fb-batch-current.json) con meta configurable.
-// Avisa por Telegram cuando una cuenta pide contraseña manual y al terminar.
+// Vigila el lote actual (fb-batch-current.json). Por defecto sin meta de Likes:
+// termina cuando las publicaciones salen de la cola. Con CX_WATCH_GOAL>0 avisa
+// al alcanzar esa meta. Avisa por Telegram cuando una cuenta pide contraseña
+// manual y al terminar.
 
 const fs = require('fs');
 const path = require('path');
@@ -16,7 +18,14 @@ const BATCH = path.join(BASE, 'fb-batch-current.json');
 const LOG = path.join(BASE, 'runner.log');
 const LEDGER = path.join(BASE, 'fb-ledger.json');
 
-const GOAL = Number(process.env.CX_WATCH_GOAL || 190);
+// 0 o vacio = sin meta de Likes (termina cuando las publicaciones salen de la cola).
+const parseWatchGoal = (v) => {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return 0;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+};
+const GOAL = parseWatchGoal(process.env.CX_WATCH_GOAL);
 const STALL_MS = Number(process.env.CX_WATCH_STALL_MIN || 10) * 60 * 1000;
 const started = Date.now();
 const startedIso = new Date(started).toISOString();
@@ -262,7 +271,7 @@ async function summary(reason) {
   for (const l of logTail(15)) console.log(l);
 
   const resumen = 'Lote terminado (' + reason + ').\n' +
-    counts.map((c, i) => 'Publicación ' + (i + 1) + ': ' + c.n + '/' + GOAL).join('\n') + '\n' +
+    counts.map((c, i) => 'Publicación ' + (i + 1) + ': ' + c.n + (GOAL > 0 ? '/' + GOAL : ' confirmados')).join('\n') + '\n' +
     Object.entries(ledger).map(([url, c], i) =>
       'Ledger ' + (i + 1) + ': ' + c.withLike + ' con Like (' +
       c.liked + ' nuevos, ' + c.already + ' ya tenían), ' +
@@ -276,10 +285,11 @@ async function summary(reason) {
 if (require.main === module) {
   (async () => {
   const dmap = deviceMap();
-  console.log('Vigilancia iniciada. Publicaciones=' + URLS.length + ' Meta=' + GOAL + '.');
+  console.log('Vigilancia iniciada. Publicaciones=' + URLS.length + (GOAL > 0 ? ' Meta=' + GOAL : ' Sin limite (todas las cuentas)') + '.');
 
   try {
-    await sendTelegram('Lote iniciado: ' + URLS.length + ' publicación(es), meta ' + GOAL + ' Likes cada una.\n' +
+    await sendTelegram('Lote iniciado: ' + URLS.length + ' publicación(es), ' +
+      (GOAL > 0 ? 'meta ' + GOAL + ' Likes cada una' : 'sin límite de Likes (todas las cuentas)') + '.\n' +
       'Cada cuenta da Like y luego cambia de perfil. Si una cuenta ya tiene Like, se omite.\n' +
       'Si una cuenta pide contraseña, te avisaré aquí con el número de equipo y la cuenta. ' +
       'Ingresa la contraseña en ese teléfono; el sistema espera hasta 15 minutos.\n' +
@@ -297,7 +307,7 @@ if (require.main === module) {
     const ledger = ledgerSummary();
     const stuck = stuckUrls();
     const remaining = URLS.filter(u => qUrls.includes(u));
-    const allCounted = counts.every(c => c.n >= GOAL);
+    const allCounted = GOAL > 0 && counts.every(c => c.n >= GOAL);
     let hasWaiting = false;
 
     const live = read(LIVE, {}) || {};

@@ -20,7 +20,8 @@ Lo importante de entrada:
     scripts/.fb-passwords.key) es OPCIONAL, vive fuera de GitHub y se copia
     aparte por un medio seguro si se quiere usar. Ver PASO 8b.
   * Cuenta con ~10-20 % de cuentas que pedirán contraseña o verificación.
-    Un pool de 200 da margen para 150-190 Likes reales por publicación.
+    La automatización da Like con TODAS las cuentas sanas del pool, sin límite
+    de Likes por defecto; un pool de 200 suele dejar 150-190 Likes reales.
   * Documentos de apoyo: README.md, docs/CUENTAS-Y-CONTRASENAS.md,
     docs/INSTRUCCIONES-PARA-LA-IA.txt, docs/SUBIR-A-GITHUB.md.
 
@@ -215,31 +216,35 @@ o bien:
   node scripts\fb-runner.js
 
 Qué hace:
-  * Toma la cola, espera a que el puente esté libre y lanza el lote.
+  * Por defecto NO hay límite de Likes: da Like con TODAS las cuentas de cada
+    equipo y saca la publicación de la cola cuando termina la pasada y los
+    reintentos sobre todas las cuentas.
   * Cuenta Likes confirmados por publicación (clave = URL y cuenta normalizada;
     una misma cuenta en dos teléfonos cuenta una sola vez).
-  * Reintenta solo las cuentas que fallaron, hasta la meta.
-  * Si una publicación ya no tiene cuentas nuevas posibles, la mueve a
-    scripts\fb-stuck.json con su conteo final.
-  * Al terminar, quita de la cola las que llegaron a la meta y espera.
+  * Reintenta solo las cuentas que fallaron, hasta CX_FB_ROUNDS rondas.
+  * Opcional con meta (CX_FB_GOAL>0): las que llegan a la meta salen de la cola
+    y las agotadas pasan a scripts\fb-stuck.json con su conteo final.
 
 Variables útiles (se ponen antes de arrancar):
 
-  set CX_FB_GOAL=200            meta de Likes confirmados por publicación
-  set CX_FB_ROUNDS=8            rondas de reintento
-  set CX_FB_DEVICES=1-20        equipos de Facebook (rangos)
-  set CX_FB_CONC=20             equipos en paralelo
-  set CX_MAX_SLOTS=20           equipos a la vez (máx. 64)
-  set CX_FB_PER_DEVICE=-1       -1=todas las cuentas, 0=auto, N=fijo
-  set CX_FB_PACE=0-0            pausa entre cuentas en ms (0-0 = sin pausa)
+  set CX_FB_GOAL=0             0 = sin límite (todas las cuentas); >0 = meta opcional
+  set CX_FB_FINAL_GOAL=0       0 = sin meta final; con GOAL>0 permite dos fases
+  set CX_FB_ROUNDS=8           rondas de reintento
+  set CX_FB_DEVICES=1-20       equipos de Facebook (rangos)
+  set CX_FB_CONC=20            equipos en paralelo
+  set CX_MAX_SLOTS=20          equipos a la vez (máx. 64)
+  set CX_FB_PER_DEVICE=-1      -1=todas las cuentas, 0=auto, N=fijo
+  set CX_FB_PACE=0-0           pausa entre cuentas en ms (0-0 = sin pausa)
   set CX_FB_PASSWORD_WAIT_MS=60000   espera de contraseña manual (mín. 60000)
-  set CX_FB_SKIP_PASSWORD=1     omitir cuenta que pide contraseña (no esperar)
-  set CX_FB_REACTION_REPLACE=1  cambiar reacción previa (por defecto se omite)
-  set CX_FB_MAX_BATCH=50        publicaciones por pasada (20 por defecto; máx. 60)
+  set CX_FB_SKIP_PASSWORD=1    omitir cuenta que pide contraseña (no esperar)
+  set CX_FB_REACTION_REPLACE=1 cambiar reacción previa (por defecto se omite)
+  set CX_FB_MAX_BATCH=50       publicaciones por pasada (20 por defecto; máx. 60)
+  set CX_WATCH_GOAL=0          0 = vigilante sin meta (termina cuando la cola vacía)
 
-Lote grande típico ("con todo"): CX_FB_GOAL=200, CX_FB_ROUNDS=8,
-CX_FB_DEVICES=1-20, CX_FB_CONC=20, CX_MAX_SLOTS=20, CX_FB_PER_DEVICE=-1,
-CX_FB_PACE=0-0, CX_FB_PASSWORD_WAIT_MS=60000.
+Lote grande típico ("con todo", todas las cuentas): CX_FB_GOAL=0,
+CX_FB_FINAL_GOAL=0, CX_FB_ROUNDS=8, CX_FB_DEVICES=1-20, CX_FB_CONC=20,
+CX_MAX_SLOTS=20, CX_FB_PER_DEVICE=-1, CX_FB_PACE=0-0,
+CX_FB_PASSWORD_WAIT_MS=60000, CX_FB_MAX_BATCH=50, CX_WATCH_GOAL=0.
 
 
 PASO 8b — Contraseñas y baúl cifrado (opcional)
@@ -303,12 +308,19 @@ PASO 9 — Seguimiento
   panel 8788               estado en vivo, cuenta por cuenta
 
 Vigilante (opcional pero recomendado):
-  set CX_WATCH_GOAL=200
+  set CX_WATCH_GOAL=0
   node scripts\watch-batch.js
 Imprime cada 2 min: restantes=N confirmados=... ledger=... stuck=...
-Lee scripts\fb-batch-current.json. Si hay credenciales de Telegram
+Lee scripts\fb-batch-current.json. Con CX_WATCH_GOAL=0 no hay meta: termina
+cuando las publicaciones salen de la cola. Si hay credenciales de Telegram
 (%APPDATA%\opencode-telegram-bot\.env), avisa cuando una cuenta espera
 contraseña y al terminar.
+
+Monitor del contador real y watchdog ADB (recomendados):
+  node scripts\fb-monitor.js --sleep=100 --max-min=75 --runner-out=<.out del runner>
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\adb-watchdog.ps1
+El monitor mide el contador público (reels por HTTP; posts/story en pantalla
+del equipo libre 192.168.1.100) y registra el avance sin límite de Likes.
 
 Regla: el conteo se guarda por URL y por cuenta (no por equipo). Reiniciar el
 puente o el runner no borra lo ya confirmado: se corta por hora, no por número
@@ -317,12 +329,12 @@ de línea, y solo se repiten las cuentas pendientes.
 Detener y guardar avance:
   - Detener todo: POST http://127.0.0.1:8788/api/stop; esperar ~5 s; terminar
     node.exe con CommandLine que coincida con puente.js|fb-runner.js|
-    watch-batch.js; verificar que no queden procesos y que 8787/8788 estén
-    cerrados (detener-todo.bat hace eso).
+    watch-batch.js|fb-monitor; verificar que no queden procesos y que 8787/8788
+    estén cerrados (detener-todo.bat hace eso, incluido el watchdog).
   - Antes de vaciar o cambiar la cola, guardar el avance de scripts\fb-live.jsonl
-    al ledger con scripts\fb-coverage.js (applyEntries + save) y reportar
-    summaryFor por publicación. El comando exacto está en
-    docs/INSTRUCCIONES-PARA-LA-IA.txt (sección SALVAGE Y REPORTE).
+    al ledger y a fb-state.json con:  node scripts\fb-salvage.js
+    y reportar los conteos por publicación (detalle en README.md 7.7 y en
+    docs\INSTRUCCIONES-PARA-LA-IA.txt).
 
 Para medir la velocidad real de un equipo antes de un lote grande (no da
 Likes, solo abre menús):
@@ -334,7 +346,9 @@ Tiempos aproximados con 20 equipos:
   200 cuentas -> 8-15 min por publicación (depende de la app y de las cuentas
   que pidan contraseña)
 
-El tope de cuentas por equipo es automático (meta/equipos + 3). Para forzarlo:
+Sin meta (CX_FB_GOAL=0, por defecto) no hay tope: se usan todas las cuentas.
+Con meta, el tope de cuentas por equipo es automático (meta/equipos + 3). Para
+forzarlo:
   set CX_FB_PER_DEVICE=10      (fijo)
   set CX_FB_PER_DEVICE=-1      (todas)
   set CX_FB_PACE=3000-8000     (pausa entre cuentas)
@@ -406,8 +420,9 @@ LÍMITES HONESTOS
 ----------------
 * 200 cuentas en el selector no garantizan 200 Likes: las que piden
   contraseña, verificación o están restringidas no cuentan.
-* El techo real por publicación es el número de cuentas SANAS del pool.
-  Con 200 cuentas repartidas, lo práctico es 150-190 Likes; para 200 hace
+* El techo real por publicación es el número de cuentas SANAS del pool. Por
+  defecto se usa el pool completo (sin límite de Likes): con 200 cuentas
+  repartidas lo normal es 150-190 Likes reales, y para acercarse a 200 hace
   falta margen (220-240 cuentas) y que casi ninguna pida contraseña.
 * No hay forma de saltarse la verificación de Facebook desde la app: eso se
   resuelve a mano, una vez por cuenta.

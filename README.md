@@ -212,9 +212,12 @@ Cola: `scripts/fb-queue.json` (array de objetos). Campos:
 Ciclo continuo:
 
 1. Lee `scripts/fb-queue.json` y el estado (`scripts/fb-state.json`).
-2. Toma las publicaciones con confirmados < `CX_FB_GOAL` (máx. `CX_FB_MAX_BATCH`,
-   20 por defecto; el puente acepta hasta 60 por pasada) y espera a
-   que el puente esté libre.
+2. **Sin límite de Likes por defecto** (`CX_FB_GOAL` vacío o `0`): toma todas
+   las publicaciones de la cola (máx. `CX_FB_MAX_BATCH`; para olas grandes usar
+   `50`, el puente acepta hasta 60 por pasada) y espera a que el puente esté
+   libre. Cada equipo recorre **todas sus cuentas** (sin tope por equipo).
+   Si se define `CX_FB_GOAL>0` (modo opcional con meta), toma solo las que
+   tienen confirmados < `CX_FB_GOAL` y aplica el tope adaptativo por equipo.
 3. Lanza la **pasada principal** (`/api/run` con `action: "fbloop"`): los
    equipos configurados recorren sus cuentas y aplican las reacciones de todas
    las publicaciones del lote seguidas. Las parejas ya cubiertas en el ledger se
@@ -222,30 +225,28 @@ Ciclo continuo:
 4. Recolecta el log, actualiza `fb-state.json` y el ledger global
    (`fb-coverage.json`).
 5. **Reintentos:** hasta `CX_FB_ROUNDS` rondas; cada ronda procesa solo las
-   cuentas pendientes de las publicaciones que aún no llegan a la meta.
-6. **Pasada sin tope** si falta y ya no hay pendientes registrados.
-7. Clasificación final: las que llegan a la meta **salen de la cola**; las que
-   se agotan se mueven a `scripts/fb-stuck.json` con su conteo y motivo.
+   cuentas pendientes (sin Like confirmado) de las publicaciones del lote.
+6. **Pasada sin tope** solo cuando hay meta (`CX_FB_GOAL>0`) y aún falta por
+   llegar; sin meta ya se trabaja sin tope desde el inicio.
+7. Clasificación final: sin límite, después de intentar todas las cuentas
+   (pasada + reintentos) **todas las publicaciones salen de la cola**
+   (`fb: salieron N de la cola (todas las cuentas)`); el ledger conserva los
+   pendientes/fallos por si se re-encola. Con meta, las que llegan salen y las
+   agotadas pasan a `scripts/fb-stuck.json` con su conteo y motivo.
 8. Si no hubo avance, espera 5 minutos y repite.
 
 El avance se guarda por **URL y cuenta**, con corte por marca de tiempo, así que
 reiniciar el puente o el runner no duplica ni pierde lo confirmado.
 
-**Meta real y prioridad (`fb-public-counts.json`).** Si existe
-`scripts/fb-public-counts.json` (lo actualiza `scripts/fb-monitor-150.js`), el
-runner usa el **contador público visible** de cada publicación para ordenar y
-decidir la meta, no solo las cuentas internas. En el modo de una fase
-(`CX_FB_FINAL_GOAL` igual a `CX_FB_GOAL`, p. ej. ambos `150`) el orden de la cola
-es el orden de ataque: se pone primero la publicación urgente o la de menos
-Likes reales. Con `CX_FB_FINAL_GOAL` mayor (p. ej. `150` → `200`) trabaja en dos
-fases: primero las que tienen menos de `CX_FB_GOAL` Likes reales, de menor a
-mayor; cuando todas llegan a esa meta, sigue con todas hasta `CX_FB_FINAL_GOAL`.
-
-**Publicación "con todas las cuentas".** `CX_FB_PER_DEVICE=-1` hace que cada
-equipo recorra todas sus cuentas en la pasada. Si el usuario pide "dale con
-todas las cuentas" para una publicación concreta, déjala terminar la pasada
-completa y sus reintentos antes de detenerla, aunque su contador real pase de
-150 a mitad del recorrido.
+**Meta opcional y prioridad (`fb-public-counts.json`).** Por defecto **no hay
+meta de Likes**: se da Like con todas las cuentas. Si se define `CX_FB_GOAL>0`,
+`scripts/fb-public-counts.json` (lo actualiza `scripts/fb-monitor.js`) aporta el
+**contador público visible** para ordenar y decidir la meta. Con una fase
+(`CX_FB_FINAL_GOAL` igual a `CX_FB_GOAL`) el orden de la cola es el orden de
+ataque. Con `CX_FB_FINAL_GOAL` mayor trabaja en dos fases: primero las que
+tienen menos de `CX_FB_GOAL` Likes reales, de menor a mayor; después todas hasta
+`CX_FB_FINAL_GOAL`. Si el usuario pide una meta concreta, ajustar esas
+variables; si pide "todas las cuentas" (lo normal), dejar `CX_FB_GOAL=0`.
 
 ### 7.5 Ledger de cobertura (`scripts/fb-coverage.js`)
 
@@ -272,8 +273,9 @@ del lote en el ledger (ver 7.7).
 
 - Lee `scripts/fb-batch-current.json` y muestra cada 2 minutos:
   `restantes=N confirmados=a/b/... ledger=... stuck=...`.
-- Metas: `CX_WATCH_GOAL` (por defecto 190; en producción se usa 200),
-  `CX_WATCH_STALL_MIN` (10 min).
+- Meta opcional: `CX_WATCH_GOAL` (`0` o vacío por defecto = sin meta; el
+  vigilante termina cuando las publicaciones salen de la cola). Si se define
+  `>0`, avisa al alcanzarla. `CX_WATCH_STALL_MIN` (10 min).
 - Si hay credenciales de Telegram, avisa cuando una cuenta espera contraseña
   manual, cuando hay estancamiento y al terminar.
 - Si un equipo está en espera de contraseña, se puede guardar la contraseña con
@@ -283,11 +285,11 @@ del lote en el ledger (ver 7.7).
 
 **Detener todo por completo** (equivale a `detener-todo.bat`):
 
-1. Detener antes el monitor (`fb-monitor-150.js`) si está corriendo.
+1. Detener antes el monitor (`fb-monitor.js`) si está corriendo.
 2. `POST http://127.0.0.1:8788/api/stop`
 3. Esperar ~5 s.
 4. Terminar los `node.exe` cuyo `CommandLine` coincida con
-   `puente\.js|fb-runner\.js|watch-batch\.js|fb-monitor-150`.
+   `puente\.js|fb-runner\.js|watch-batch\.js|fb-monitor`.
 5. Terminar los watchdogs `powershell.exe` de `adb-watchdog.ps1` si también se
    quiere dejar todo apagado.
 6. Esperar ~2 s y verificar que no queden procesos y que los puertos 8787/8788
@@ -303,17 +305,17 @@ node scripts\fb-salvage.js
 node scripts\fb-salvage.js --desde=2026-12-19T18:27:00.000Z
 ```
 
-**Corte controlado (detener una publicación que ya llegó a 150 reales y seguir
-con las demás):**
+**Corte controlado (detener una o más publicaciones a petición del usuario y
+seguir con las demás):**
 
-1. Matar el monitor (`fb-monitor-150.js`) para que no mida a medias.
+1. Matar el monitor (`fb-monitor.js`) para que no mida a medias.
 2. `POST /api/stop`, esperar ~5 s y terminar `puente.js`, `fb-runner.js` y
    `watch-batch.js`; confirmar puertos 8787/8788 cerrados.
 3. `node scripts\fb-salvage.js` (si el proceso se cortó antes de recolectar la
    pasada, esto rescata todo lo que quedó en `fb-live.jsonl`).
-4. `node scripts\fb-stop-publication.js <url> <likes>` por cada publicación que
-   llegó a 150 Likes reales (no por las que se pidieron "con todas las cuentas"
-   y siguen en pasada).
+4. `node scripts\fb-stop-publication.js <url> <likes> [motivo]` por cada
+   publicación que se quiera detener (p. ej. si el usuario pide detenerla antes
+   de que termine con todas las cuentas).
 5. Borrar `fb-live.jsonl`, `fb-ledger.*`, `fb-password-live.json` y
    `fb-stuck.json` **solo después de rescatar**.
 6. `adb -s <equipo> shell am force-stop com.facebook.katana` en los equipos de
@@ -334,12 +336,14 @@ Al detener por petición del usuario se reportan por publicación: confirmados,
 ya tenían, cubiertas (confirmados + ya tenían), pendientes y fallidas, más el
 total del lote. No se inventan números.
 
-### 7.8 Contador público real y meta 150 (`fb-monitor-150.js`)
+### 7.8 Contador público real y monitoreo (`fb-monitor.js`)
 
-La meta de Likes se mide en el **contador público visible** de la publicación
-(el mismo que ve cualquier persona), no en el conteo interno de cuentas.
+El contador de Likes se mide en el **contador público visible** de la
+publicación (el mismo que ve cualquier persona), no en el conteo interno de
+cuentas. Por defecto **no hay límite de Likes**: la automatización da Like con
+todas las cuentas y el monitor sirve para medir y registrar el avance real.
 
-- `scripts/fb-monitor-150.js` mide la cola activa cada ~100 s:
+- `scripts/fb-monitor.js` mide la cola activa cada ~100 s:
   - **Reels:** HTTP `og:title` con `facebookexternalhit/1.1` y respaldo con UA
     de Chrome. Rápido y sin tocar teléfonos.
   - **Posts/story/share:** abre la URL en el **equipo libre** de medición
@@ -348,24 +352,30 @@ La meta de Likes se mide en el **contador público visible** de la publicación
     reacciones con `uiautomator dump`. No desliza ni toca la pantalla.
   - Guarda cada medición en `scripts/fb-registro-mediciones.jsonl` y el último
     valor en `scripts/fb-public-counts.json` (local, no se sube).
-  - Al cruzar `GOAL` (150 por defecto) registra `META_150` en
-    `scripts/fb-registro-eventos.jsonl` y `scripts/fb-registro-150.md`, y
-    **termina** para que la IA lo atienda. Hay que relanzarlo tras cada evento.
+  - Por defecto (sin `CX_FB_GOAL`) **solo mide y registra**: no hay META ni corte
+    automático. Termina cuando cambia la cola (p. ej. el runner saca las
+    publicaciones al terminar con todas las cuentas), cuando el runner escribe un
+    evento nuevo (con `--runner-out`), si el runner termina o al agotarse
+    `--max-min`.
+  - Modo opcional con meta: si se define `CX_FB_GOAL>0`, al cruzar esa meta
+    registra `META_150` en `scripts/fb-registro-eventos.jsonl` y
+    `scripts/fb-registro-150.md`, y **termina** para que la IA lo atienda. Hay
+    que relanzarlo tras cada evento.
   - `--once` hace una sola ronda (no se queda escuchando). `--sleep=100
     --max-min=75` controla el ritmo. `--runner-out=<ruta .out del runner>`
-    hace que también termine cuando el runner escribe un evento nuevo (fin de
-    pasada, reintento, cobertura, salida de la cola, etc.). La ruta `.out` es
+    hace que también termine cuando el runner escribe un evento nuevo (inicio de
+    lote, reintento, cobertura, salida de la cola, etc.). La ruta `.out` es
     distinta en cada arranque del runner en segundo plano.
   - Si la pantalla no se puede verificar o no muestra número, devuelve `?` y
     **no pisa** el último conteo conocido. No se inventan cifras: se usa el
     último valor verificado y se reintenta después.
-- `scripts/fb-stop-publication.js <url> <likes> [motivo]` saca la publicación de
-  `fb-queue.json`/`fb-batch-current.json`, la guarda en
+- `scripts/fb-stop-publication.js <url> <likes> [motivo]` detiene manualmente una
+  publicación: la saca de `fb-queue.json`/`fb-batch-current.json`, la guarda en
   `scripts/fb-queue-fase2.json` con `publicLikes`, `stoppedAt` y `reason`,
   actualiza `fb-public-counts.json` y registra el evento `DETENIDA` en
-  `fb-registro-eventos.jsonl` + `fb-registro-150.md`.
+  `fb-registro-eventos.jsonl` (+ `fb-registro-150.md` si existe).
 - `scripts/fb-measure-reels-http.js` mide solo los reels de la cola por HTTP
-  (sin ADB); útil para revisar el contador antes de detener.
+  (sin ADB); útil para revisar el contador real.
 - `scripts/fb-resolve-links.js <links...>` resuelve links compartidos
   (`share/r`, `share/p`, `share/v`, `fb.watch`) sin tocar la cola; úsalo para
   confirmar página/texto y detectar duplicados contra la cola activa y
@@ -511,8 +521,8 @@ columnas (`nombre <sep> correo <sep> contraseña`). Se ignoran encabezados como
 | `scripts/fb-runner.js` | Orquestador de lotes de Facebook (cola, pasadas, reintentos, cobertura) |
 | `scripts/fb-runner.bat` | Arranque de conveniencia del runner de Facebook |
 | `scripts/watch-batch.js` | Vigilante del lote actual + avisos Telegram |
-| `scripts/fb-monitor-150.js` | Mide el contador público real cada ~100 s, registra mediciones y avisa la meta 150 |
-| `scripts/fb-stop-publication.js` | Detiene una publicación que llegó a 150 reales y la pasa a `fb-queue-fase2.json` |
+| `scripts/fb-monitor.js` | Mide el contador público real cada ~100 s y registra mediciones (meta opcional con `CX_FB_GOAL>0`) |
+| `scripts/fb-stop-publication.js` | Detiene manualmente una publicación y la pasa a `fb-queue-fase2.json` |
 | `scripts/fb-salvage.js` | Rescata `fb-live.jsonl` al ledger global y a `fb-state.json` antes de tocar la cola |
 | `scripts/fb-resolve-links.js` | Resuelve links compartidos de Facebook sin modificar la cola |
 | `scripts/fb-measure-reels-http.js` | Mide reels de la cola por HTTP (`og:title`), sin ADB |
@@ -540,12 +550,12 @@ columnas (`nombre <sep> correo <sep> contraseña`). Se ignoran encabezados como
 | Variable | Default | Uso |
 |---|---:|---|
 | `CX_BASE` | `http://127.0.0.1:8788` | URL del puente |
-| `CX_FB_GOAL` | `100` | Meta de reacciones confirmadas por publicación (para Likes reales de 150 se usa `150`) |
+| `CX_FB_GOAL` | `0` | `0` o vacío = **sin límite de Likes: todas las cuentas**. `>0` = meta opcional de reacciones confirmadas por publicación |
 | `CX_FB_ROUNDS` | `4` | Rondas de reintento por publicación (en producción `8`) |
 | `CX_FB_DEVICES` | `1-20` | Equipos de Facebook (rangos: `1-20`, `11-50,55`) |
 | `CX_FB_CONC` | `10` | Equipos en paralelo (en producción `20`) |
 | `CX_MAX_SLOTS` | `20` | Teléfonos trabajando a la vez (máx. 64) |
-| `CX_FB_PER_DEVICE` | `0` | Tope de cuentas por equipo: `0` auto, `N` fijo, `-1` todas |
+| `CX_FB_PER_DEVICE` | `0` | Tope de cuentas por equipo: `0` auto (sin tope cuando no hay meta), `N` fijo, `-1` todas |
 | `CX_FB_BUFFER` | `3` | Margen sobre la meta para el tope automático |
 | `CX_FB_PACE` | *(vacío)* | Pausa entre cuentas, ej. `3000-8000` (en producción `0-0`) |
 | `CX_FB_PASSWORD_WAIT_MS` | `900000` | Espera de contraseña manual (mínimo `60000`) |
@@ -555,7 +565,7 @@ columnas (`nombre <sep> correo <sep> contraseña`). Se ignoran encabezados como
 | `CX_FB_CANARY` | `0` | Procesa solo N cuentas por equipo y termina (prueba controlada) |
 | `CX_FB_ONLY_FILE` | *(vacío)* | JSON `{ "equipo": ["Cuenta", ...] }` con cuentas puntuales |
 | `CX_FB_MAX_BATCH` | `20` | Máximo de publicaciones por pasada (hasta 60; para olas de 40-45 usar `50`) |
-| `CX_FB_FINAL_GOAL` | = `CX_FB_GOAL` | Meta final opcional (ej. `200`). Si es mayor que `CX_FB_GOAL`, primero prioriza las publicaciones con menos de `CX_FB_GOAL` (de menor a mayor) y cuando todas llegan a esa meta sigue con todas hasta `CX_FB_FINAL_GOAL` |
+| `CX_FB_FINAL_GOAL` | `0` | Meta final opcional. Con `CX_FB_GOAL>0` y `CX_FB_FINAL_GOAL` mayor, primero prioriza las publicaciones con menos de `CX_FB_GOAL` Likes reales (de menor a mayor) y cuando todas llegan sigue con todas hasta `CX_FB_FINAL_GOAL`. Con ambos en `0` no hay límite |
 | `CX_FB_WAIT_HOURS` | `12` | Espera máxima por pasada antes de cortar la espera (horas) |
 | `CX_FB_MEASURE_DEVICE` | `192.168.1.100:5555` | Equipo libre que usa el monitor para leer posts/story en pantalla |
 | `CX_RUNNER_OUT` | *(vacío)* | Ruta alternativa a `--runner-out=` para que el monitor detecte eventos del runner |
@@ -571,20 +581,22 @@ columnas (`nombre <sep> correo <sep> contraseña`). Se ignoran encabezados como
 | `CX_X_DEVICES` | `21-40` | Equipos de X |
 | `CX_X_BATCH` | `6` | Publicaciones por lote en X |
 | `CX_X_CONC_FIREFOX` / `CX_X_CONC_BRAVE` | `18` / `16` | Equipos en paralelo por navegador |
-| `CX_WATCH_GOAL` | `190` | Meta que muestra `watch-batch.js` (en campañas de 150 Likes reales se usa `150`) |
+| `CX_WATCH_GOAL` | `0` | `0` o vacío = sin meta (el vigilante termina cuando las publicaciones salen de la cola). `>0` muestra/avisa esa meta |
 
-Configuración usada normalmente para tandas de **150 Likes reales** ("con todo,
-lo más rápido posible"): `CX_MAX_SLOTS=20`, `CX_FB_DEVICES=1-20`,
-`CX_FB_CONC=20`, `CX_FB_PER_DEVICE=-1`, `CX_FB_PACE=0-0`, `CX_FB_ROUNDS=8`,
-`CX_FB_GOAL=150`, `CX_FB_FINAL_GOAL=150`, `CX_FB_MAX_BATCH=50`,
-`CX_FB_PASSWORD_WAIT_MS=60000`, `CX_FB_WAIT_HOURS=12`, `CX_WATCH_GOAL=150`.
-Para dos fases (150 → 200) usar `CX_FB_GOAL=150` y `CX_FB_FINAL_GOAL=200`.
+Configuración recomendada para **todas las cuentas, sin límite de Likes**:
+`CX_MAX_SLOTS=20`, `CX_FB_DEVICES=1-20`, `CX_FB_CONC=20`,
+`CX_FB_PER_DEVICE=-1`, `CX_FB_PACE=0-0`, `CX_FB_ROUNDS=8`, `CX_FB_GOAL=0`,
+`CX_FB_FINAL_GOAL=0`, `CX_FB_MAX_BATCH=50`, `CX_FB_PASSWORD_WAIT_MS=60000`,
+`CX_FB_WAIT_HOURS=12`, `CX_WATCH_GOAL=0`. Cada publicación se trabaja con todas
+las cuentas de los equipos hasta agotarlas (pasada + reintentos) y entonces sale
+de la cola. Si alguna vez se pide una meta concreta, definir `CX_FB_GOAL` (y
+`CX_FB_FINAL_GOAL` si son dos fases, p. ej. 150 → 200).
 
 ---
 
 ## 12. Operación diaria (resumen para la IA local)
 
-> Meta habitual: **150 Likes reales** (contador público visible), reacción
+> Por defecto: **todas las cuentas por equipo, sin límite de Likes**, reacción
 > **Like 100 %**. Regla de oro: no inventar cifras, no mostrar contraseñas y
 > guardar el avance al ledger antes de tocar la cola.
 
@@ -597,14 +609,15 @@ Para dos fases (150 → 200) usar `CX_FB_GOAL=150` y `CX_FB_FINAL_GOAL=200`.
    `scripts\fb-queue-fase2.json`. Si ya está detenida, no se vuelve a encolar.
 3. **Medir reacciones reales iniciales:** si es reel, por HTTP
    (`node scripts\fb-measure-reels-http.js` si ya está en cola, o
-   `node scripts\fb-monitor-150.js --once`); si es post/story/share, con el
+   `node scripts\fb-monitor.js --once`); si es post/story/share, con el
    monitor en el equipo libre de medición.
 4. **Encolar:** `node scripts\fb-add-links.js "<link>"` (no borra lo confirmado;
    también sirve `AGREGAR-LINKS.bat`). Respalda `fb-queue.json`,
    `fb-batch-current.json` y `fb-state.json` antes de reordenar.
    - Poner **primero** el último link enviado si el usuario lo pide, o la
      publicación con menos Likes reales; el resto en orden ascendente de Likes
-     reales (el runner de una fase respeta el orden de la cola).
+     reales (el runner sin meta trabaja todas las publicaciones de la cola; el
+     orden importa si luego se fija una meta o si se corta a mano).
    - Si un video/post no muestra su texto en la UI (p. ej. `share/v`), poner
      `fingerprint` = nombre de la página (aparece como "Reel de <página>").
 5. Para **reemplazar** toda la cola: detener, `node scripts\fb-salvage.js`,
@@ -622,15 +635,15 @@ Luego, en segundo plano:
 $env:CX_ROLE='facebook'; $env:CX_DEVICES_FILE='devices-facebook.json'; $env:CX_MAX_SLOTS='20'; $env:CX_FB_MAX_BATCH='50'; $env:CX_FB_PASSWORD_WAIT_MS='60000'
 node puente.js --no-open
 
-# 2) Runner
-$env:CX_BASE='http://127.0.0.1:8788'; $env:CX_FB_GOAL='150'; $env:CX_FB_FINAL_GOAL='150'; $env:CX_FB_ROUNDS='8'; $env:CX_FB_DEVICES='1-20'; $env:CX_FB_CONC='20'; $env:CX_MAX_SLOTS='20'; $env:CX_FB_PER_DEVICE='-1'; $env:CX_FB_PACE='0-0'; $env:CX_FB_PASSWORD_WAIT_MS='60000'; $env:CX_FB_MAX_BATCH='50'; $env:CX_FB_WAIT_HOURS='12'
+# 2) Runner (sin limite de Likes: todas las cuentas)
+$env:CX_BASE='http://127.0.0.1:8788'; $env:CX_FB_GOAL='0'; $env:CX_FB_FINAL_GOAL='0'; $env:CX_FB_ROUNDS='8'; $env:CX_FB_DEVICES='1-20'; $env:CX_FB_CONC='20'; $env:CX_MAX_SLOTS='20'; $env:CX_FB_PER_DEVICE='-1'; $env:CX_FB_PACE='0-0'; $env:CX_FB_PASSWORD_WAIT_MS='60000'; $env:CX_FB_MAX_BATCH='50'; $env:CX_FB_WAIT_HOURS='12'
 node scripts\fb-runner.js
 
-# 3) Vigilante
-$env:CX_WATCH_GOAL='150'; node scripts\watch-batch.js
+# 3) Vigilante (sin meta: termina cuando las publicaciones salen de la cola)
+$env:CX_WATCH_GOAL='0'; node scripts\watch-batch.js
 
 # 4) Monitor del contador real (apuntar al .out del runner actual)
-node scripts\fb-monitor-150.js --sleep=100 --max-min=75 --runner-out=<ruta .out del runner>
+node scripts\fb-monitor.js --sleep=100 --max-min=75 --runner-out=<ruta .out del runner>
 
 # 5) Watchdog ADB (si hay equipos que ya estaban offline, pasar -Ids a,b,c)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\adb-watchdog.ps1
@@ -638,21 +651,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\adb-watchdog.ps1
 
 Anotar la ruta `.out` del runner: cambia en cada arranque y el monitor la usa
 para detectar eventos del runner. Si no se pasa `--runner-out`, el monitor solo
-termina por `META_150`, cambio de cola o fin de tiempo.
+termina por cambio de cola, fin del runner o fin de tiempo (y por meta solo si
+se definió `CX_FB_GOAL>0`). Alternativamente, `INICIAR-LOTE.bat` abre puente,
+runner, vigilante, monitor y watchdog con esta configuración sin límite.
 
 ### 12.3 Mientras corre
 
-- El monitor mide cada ~100 s; cuando una publicación cruza 150 Likes reales
-  imprime `EVENTO META 150` y **termina**. Relanzarlo después de atender.
-- Al llegar a ≥150 reales: hacer **corte controlado** y
-  `node scripts\fb-stop-publication.js <url> <likes>` (ver 7.7); después
-  relanzar monitor y, si quedan activas, todo el pipeline de 12.2.
-- Si el usuario pide **"con todas las cuentas"** para una publicación: no
-  detenerla al llegar a 150; dejar que termine la pasada completa y sus
-  reintentos, y detenerla al final. Las demás siguen la regla de 150.
+- El runner da Like con **todas las cuentas** de cada equipo y reintenta las
+  pendientes hasta `CX_FB_ROUNDS`; al terminar, cada publicación sale de la cola
+  (`fb: salieron N de la cola (todas las cuentas)`). El vigilante termina cuando
+  la cola queda vacía.
+- El monitor mide cada ~100 s el contador público real y registra el avance; sin
+  `CX_FB_GOAL` no hay META ni corte automático. Termina cuando cambia la cola,
+  cuando el runner escribe un evento nuevo o al agotarse `--max-min`. Si se
+  reinicia el runner, relanzar el monitor con la ruta `.out` nueva.
+- Si el usuario pide **detener una publicación** antes de que termine: hacer
+  **corte controlado** + `node scripts\fb-stop-publication.js <url> <likes>
+  "detenida manualmente"` (ver 7.7); después relanzar monitor y, si quedan
+  activas, todo el pipeline de 12.2.
 - Si remiten un link nuevo a mitad de pasada: corte controlado temprano,
   `fb-salvage.js`, agregar el link (al frente), reiniciar y conservar la
   cobertura para no repetir Likes.
+- Si alguna vez el usuario pide una **meta concreta** (p. ej. "llegar a 200"):
+  definir `CX_FB_GOAL`/`CX_FB_FINAL_GOAL` y `CX_WATCH_GOAL`, y detener al
+  alcanzarla con `fb-stop-publication.js`. Lo normal es sin límite (`0`).
 - Si el monitor devuelve `?` en un post/story: el equipo de medición pudo estar
   ocupado o la UI mostró "y otras personas reaccionaron" sin número. No se pisa
   el último conteo; usar el último valor verificado y reintentar.
@@ -760,7 +782,7 @@ usará el baúl, `scripts\fb-passwords.enc.json` + `scripts\.fb-passwords.key`
 por medio seguro. Al llegar a la PC nueva: `git pull`, revisar procesos/puertos
 cerrados, abrir CXT, comprobar ADB y seguir la sección 12.2 (el monitor se
 relanza con la ruta `.out` del runner nuevo). Los scripts necesarios para operar
-igual que hasta ahora ya vienen en `scripts\`: `fb-monitor-150.js`,
+igual que hasta ahora ya vienen en `scripts\`: `fb-monitor.js`,
 `fb-stop-publication.js`, `fb-salvage.js`, `fb-resolve-links.js`,
 `fb-measure-reels-http.js` y `adb-watchdog.ps1`.
 
