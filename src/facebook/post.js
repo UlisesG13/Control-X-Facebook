@@ -837,6 +837,29 @@ function reelThumb(xml) {
         desc: best.d || 'like-node'
       };
     }
+
+    // 1b) En algunos videos (posts de video vistos en el reproductor) el
+    // boton de Like es un nodo clickable SIN content-desc, justo encima del
+    // contador de reacciones y en la misma columna. Se usa su caja exacta;
+    // con la heuristica de -95 px el toque caia en el borde y fallaba.
+    let above = null;
+    for (const n of list) {
+      if (!n.clickable) continue;
+      if (n === counter || n === comments) continue;
+      const sameCol = Math.abs(n.b[0] - anchor.b[0]) <= 40 && Math.abs(n.b[2] - anchor.b[2]) <= 40;
+      if (!sameCol) continue;
+      if (n.b[3] > anchor.b[1] + 40) continue;
+      if (n.b[1] < anchor.b[1] - 260) continue;
+      if (/coment|comment|compart|share|guardar|save|reacc|reaction|me gusta|like/i.test(n.d + ' ' + n.t)) continue;
+      if (!above || n.b[1] > above.b[1]) above = n;
+    }
+    if (above) {
+      return {
+        bounds: { x1: above.b[0], y1: above.b[1], x2: above.b[2], y2: above.b[3] },
+        selected: above.selected,
+        desc: 'fallback-like'
+      };
+    }
   }
 
   // 2) En los reels el pulgar real esta ~95 px arriba del contador de
@@ -916,7 +939,13 @@ async function applyReelLike(deviceId, postUrl, expectedAuthor, expectedText, ex
     await ui.resetToFeed(deviceId).catch(() => {});
     await sleep(1500);
     await ui.launchUrl(deviceId, postUrl);
-    await sleep(6000);
+    await sleep(3500);
+    // Pausar el video con un toque en el centro: mientras el video se
+    // reproduce, uiautomator suele fallar ("could not get idle state") y en
+    // videos cortos la app avanza al siguiente reel antes de poder verificar
+    // el texto. Con el video pausado el dump es estable y el Like se aplica.
+    try { await ui.tap(deviceId, 540, 900); } catch (e) { /* seguir */ }
+    await sleep(1200);
     await ui.dismissSystemDialog(deviceId);
     let xml = null;
     let node = null;

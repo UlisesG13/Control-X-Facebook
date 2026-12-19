@@ -242,18 +242,29 @@ Los pedidos típicos del usuario son en español coloquial. Interpretación:
      inmediato, detén el lote (guarda avance primero), agrega al frente y
      reinicia; si no, el runner la toma al siguiente ciclo.
    - Reacción por defecto: 100% Like. Si pide mezcla, usa reactions/reactionMode
-     "percent". Meta por defecto en lotes grandes: 200 (CX_FB_GOAL=200).
-   - Resuelve primero la URL (shares cortos) con scripts\fb-add-links.js o
-     resolveFacebookUrl para conocer autor/texto y confirmar que es la
-     publicación correcta. Si dos enlaces resuelven al mismo story_fbid, es la
-     misma publicación: no la dupliques y avisa al usuario.
-   - Al terminar de lanzar, responde con la lista de publicaciones en cola y la
-     configuración (meta, equipos, concurrencia, pausas).
+     "percent". Meta por defecto en campañas de Likes: 150 Likes reales
+     (contador público visible, ver punto 8). Si piden 200, usar
+     CX_FB_GOAL=150 y CX_FB_FINAL_GOAL=200 (dos fases).
+   - Resuelve primero la URL (shares cortos) con
+     `node scripts\fb-resolve-links.js "<link>"` o `scripts\fb-add-links.js`
+     para conocer autor/texto y confirmar que es la publicación correcta. Si dos
+     enlaces resuelven al mismo story_fbid, es la misma publicación: no la
+     dupliques y avisa al usuario. Compara también contra fb-queue-fase2.json.
+   - Mide las reacciones reales iniciales antes de encolar (reels por HTTP;
+     posts/story con el monitor en el equipo libre de medición).
+   - Al terminar de lanzar, arranca también el monitor del contador real
+     (`node scripts\fb-monitor-150.js --sleep=100 --max-min=75
+     --runner-out=<ruta .out del runner actual>`) y el watchdog ADB
+     (`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\adb-watchdog.ps1`).
+   - Responde con la lista de publicaciones en cola y la configuración (meta,
+     equipos, concurrencia, pausas).
 
 2) "detén la automatización completa" / "detén todo por completo"
+   - Detén antes el monitor (fb-monitor-150.js) si está corriendo.
    - POST http://127.0.0.1:8788/api/stop
    - Espera ~5 s, mata los node.exe cuyo CommandLine coincida con
-     puente\.js|fb-runner\.js|watch-batch\.js.
+     puente\.js|fb-runner\.js|watch-batch\.js|fb-monitor-150.
+   - Si se quiere apagar todo, mata también los powershell de adb-watchdog.ps1.
    - Espera ~2 s y verifica: sin procesos y puertos 8787 y 8788 cerrados.
    - Salva el avance del lote al ledger (ver SALVAGE Y REPORTE) y reporta.
    - No borres la cola ni los archivos de estado salvo que el usuario lo pida.
@@ -289,16 +300,48 @@ Los pedidos típicos del usuario son en español coloquial. Interpretación:
    - Para metas concretas, ajusta CX_FB_GOAL/CX_WATCH_GOAL y reporta.
 
 7) "hazlo lo más rápido posible" / "con todo"
-   - Usa la configuración estándar de lote grande (arriba): 20 en paralelo,
-     pausas 0-0 ms, todas las cuentas, ronda 8, meta 200, espera de contraseña
-     60000 ms.
+   - Usa la configuración estándar de lote grande: 20 en paralelo, pausas
+     0-0 ms, todas las cuentas (CX_FB_PER_DEVICE=-1), ronda 8, meta 150 Likes
+     reales (CX_FB_GOAL=150 y CX_FB_FINAL_GOAL=150), espera de contraseña
+     60000 ms, CX_FB_MAX_BATCH=50, CX_FB_WAIT_HOURS=12, CX_WATCH_GOAL=150.
+
+8) Meta de 150 Likes reales (contador público visible)
+   - La meta se mide en el contador público de la publicación, NO en el conteo
+     interno de cuentas. El monitor `scripts/fb-monitor-150.js` mide cada ~100 s:
+     reels por HTTP og:title (facebookexternalhit y respaldo Chrome); posts,
+     story y share en pantalla del equipo libre (CX_FB_MEASURE_DEVICE, default
+     192.168.1.100:5555), verificando el texto de la publicación.
+   - El monitor escribe fb-public-counts.json y fb-registro-mediciones.jsonl;
+     al cruzar 150 registra META_150 en fb-registro-eventos.jsonl y
+     fb-registro-150.md, y TERMINA. Hay que relanzarlo tras cada atención.
+     Si se pasa --runner-out=<.out del runner> también termina cuando el runner
+     escribe un evento (fin de pasada, reintento, cobertura, salida de cola).
+   - Al llegar a >=150 reales: corte controlado (sección 7.7 del README), luego
+     `node scripts\fb-stop-publication.js "<url>" <likes> "<motivo>"` y relanzar
+     monitor + pipeline si quedan activas.
+   - "Dale con todas las cuentas" para una publicación concreta: NO detenerla al
+     llegar a 150; dejar que termine la pasada completa y sus reintentos (hasta
+     agotar cuentas) antes de medir, detener y registrar. Las demás siguen la
+     regla de 150.
+   - "Detén lo que haces" / "detén todo": detener monitor, /api/stop, matar
+     puente, runner, vigilante (y watchdog si se pide), verificar puertos 8787 y
+     8788 cerrados y reportar el estado sin lanzar nada nuevo.
+   - Si el monitor devuelve `?` (pantalla no verificable o resumen sin número,
+     p. ej. "y otras personas reaccionaron"): no pisa el último conteo; usar el
+     último valor verificado, indicar la hora y reintentar. No inventar cifras.
+   - Orden de ataque: el runner de una fase (FINAL_GOAL = GOAL) respeta el orden
+     de fb-queue.json; poner al frente el último link enviado o la publicación
+     con menos Likes reales, y el resto de menor a mayor. Para 150 -> 200 usar
+     CX_FB_GOAL=150 y CX_FB_FINAL_GOAL=200 (prioriza por Likes reales).
 
 SALVAGE Y REPORTE (OBLIGATORIO ANTES DE TOCAR LA COLA)
 -------------------------------------------------------
 El avance en vivo del lote está en scripts/fb-live.jsonl. Para pasarlo al
-ledger global y obtener los conteos finales (ejecuta desde la carpeta del repo):
+ledger global (fb-coverage.json) y a fb-state.json, y obtener los conteos
+finales (ejecuta desde la carpeta del repo):
 
-  node -e "const fs=require('fs');const cov=require('C:/AI Engine/control-x/scripts/fb-coverage.js');const q=JSON.parse(fs.readFileSync('C:/AI Engine/control-x/scripts/fb-queue.json','utf8'));const f='C:/AI Engine/control-x/scripts/fb-live.jsonl';const entries=fs.existsSync(f)?fs.readFileSync(f,'utf8').split(/\r?\n/).filter(Boolean).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(Boolean):[];const c=cov.load(q);cov.applyEntries(c,entries,'2000-01-01T00:00:00.000Z',q);cov.save(c,q);for(const p of q){const s=cov.summaryFor(c,[p]);console.log(p.url,'confirmados:',s.confirmed,'ya tenian:',s.already,'cubiertas:',s.confirmed+s.already,'pendientes:',s.pending,'fallidas:',s.failed);}"
+  node scripts\fb-salvage.js
+  node scripts\fb-salvage.js --desde=2026-12-19T18:27:00.000Z   (opcional)
 
 Cada publicación se reporta con:
   confirmados (Like aplicado y verificado)
@@ -310,7 +353,8 @@ Y el total del lote. No redondees ni inventes.
 
 Si vas a empezar una corrida nueva desde cero y ya guardaste el avance, puedes
 limpiar los logs de corrida: fb-live.jsonl, fb-ledger.json, fb-ledger.csv,
-fb-password-live.json (no borres fb-coverage.json: es el ledger global).
+fb-password-live.json y fb-stuck.json (no borres
+fb-coverage.json: es el ledger global).
 
 
 PROBLEMAS FRECUENTES
@@ -340,6 +384,18 @@ El puente se cerró               Reiniciar el .bat; el avance está en
                                  fb-state.json y en el ledger.
 El contador se quedó corto       Algunos reels no exponen el número de reacciones
                                  en la UI; verificar en dispositivo.
+Monitor devuelve ? en pantalla   Equipo de medición ocupado o resumen sin número
+                                 ("y otras personas reaccionaron"): no pisa el
+                                 último conteo; usar el último verificado y
+                                 reintentar después.
+Reel/video corto se pasa solo    applyReelLike toca el centro (540,900) a los
+                                 ~3.5 s para pausar el video antes de verificar.
+Like falla en video sin desc     reelThumb rama 1b usa el nodo clickable encima
+                                 del contador (caja exacta, fallback-like).
+Equipos ADB se desconectan       Usar scripts\adb-watchdog.ps1 (reconecta cada 20 s).
+Link de reel da HTTP 400 u otro  La página re-subió el reel: resolver de nuevo
+                                 con fb-resolve-links.js y actualizar la URL.
+Post/video share/v sin texto     Poner fingerprint = nombre de la página.
 
 
 PUBLICAR EN UN REPOSITORIO NUEVO / MIGRAR A OTRA PC
@@ -360,6 +416,15 @@ PUBLICAR EN UN REPOSITORIO NUEVO / MIGRAR A OTRA PC
 - Flujo recomendado en PC nueva:
     node scripts\capacity.js --target 200      (con el puente libre)
     abrir panel 8788, cargar cola, iniciar runner con la meta deseada.
+  Para operar como hasta ahora, el repo ya trae los scripts del flujo diario:
+  fb-monitor-150.js, fb-stop-publication.js, fb-salvage.js, fb-resolve-links.js,
+  fb-measure-reels-http.js y adb-watchdog.ps1 (ver README.md secciones 7.7, 7.8
+  y 12 y scripts\README.md).
+  Para continuar una campaña en curso, copiar APARTE (no van en git) los
+  archivos locales de estado/registro: fb-state.json, fb-coverage.json,
+  fb-queue-fase2.json, fb-public-counts.json, fb-registro-*, fb-reporte-*.md,
+  fb-password-rejected.json y, si se usa el baúl, fb-passwords.enc.json +
+  .fb-passwords.key por medio seguro.
 - docs/GUIA-MIGRACION-200-CUENTAS.txt y docs/CUENTAS-Y-CONTRASENAS.md tienen el
   detalle completo.
 

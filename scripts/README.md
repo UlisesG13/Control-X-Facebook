@@ -102,6 +102,7 @@ node scripts\fb-runner.js
 | `CX_FB_CANARY` | `0` | solo N cuentas por equipo y termina (prueba controlada) |
 | `CX_FB_ONLY_FILE` | *(vacío)* | JSON `{ "equipo": ["Cuenta", ...] }` con cuentas puntuales |
 | `CX_FB_MAX_BATCH` | `20` | máximo de publicaciones por pasada (hasta 60; olas masivas: `50`) |
+| `CX_FB_FINAL_GOAL` | = `CX_FB_GOAL` | meta final opcional (ej. `200`): fase 1 prioriza las de menos Likes hasta `CX_FB_GOAL`; al llegar todas, fase 2 con todas las cuentas hasta `CX_FB_FINAL_GOAL` |
 | `CX_FB_WAIT_HOURS` | `12` | espera máxima por pasada antes de cortar la espera (horas) |
 | `CX_LOG_FILE`, `CX_LOG_MAX` | — | log en vivo y máximo de líneas en memoria (`20000`) |
 
@@ -139,6 +140,47 @@ Convenciones de URL:
 - `node scripts\fb-add-links.js <links...>` resuelve y agrega a la cola;
   `--replace` reemplaza la cola y `--dry-run` solo resuelve. Equivale a
   `AGREGAR-LINKS.bat`.
+- `node scripts\fb-resolve-links.js <links...>` solo resuelve y muestra
+  URL/página/texto (para confirmar y revisar duplicados sin tocar la cola).
+
+## Contador público real (meta 150 Likes)
+
+La meta se mide en el **contador público visible** de la publicación, no en el
+conteo interno de cuentas. El flujo completo está en `../README.md` (7.7, 7.8 y
+12); los scripts nuevos son:
+
+```powershell
+# Medir una vez (reels por HTTP; posts/story en pantalla del equipo libre)
+node scripts\fb-monitor-150.js --once
+
+# Monitor continuo cada ~100 s; termina al detectar META_150, cambio de cola o evento del runner
+node scripts\fb-monitor-150.js --sleep=100 --max-min=75 --runner-out=<ruta .out del runner>
+
+# Medir solo reels por HTTP (sin ADB)
+node scripts\fb-measure-reels-http.js
+
+# Detener una publicación que ya llegó a 150 reales y pasarla a fb-queue-fase2.json
+node scripts\fb-stop-publication.js "<url>" <likes> "meta 150 superada (N reales medidos)"
+
+# Rescatar fb-live.jsonl al ledger y a fb-state.json antes de tocar la cola
+node scripts\fb-salvage.js
+
+# Reconectar endpoints ADB caídos cada 20 s (si no se pasa -Ids, usa los online al arrancar)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\adb-watchdog.ps1 -Minutes 80
+```
+
+- Variables del monitor: `CX_FB_MEASURE_DEVICE` (default
+  `192.168.1.100:5555`), `CX_FB_GOAL` (default `150`), `CX_ADB`,
+  `CX_RUNNER_OUT` (alternativa a `--runner-out=`).
+- Archivos locales que genera (ignorados por git): `fb-public-counts.json`,
+  `fb-registro-mediciones.jsonl`, `fb-registro-eventos.jsonl`,
+  `fb-registro-150.md`.
+- Si la pantalla no se puede verificar o no muestra número, el monitor devuelve
+  `?` y no pisa el último conteo conocido.
+- Con `CX_FB_FINAL_GOAL` igual a `CX_FB_GOAL` (p. ej. 150 y 150) el runner usa el
+  orden de la cola; poner al frente la publicación urgente o la de menos Likes
+  reales. Con `CX_FB_FINAL_GOAL` mayor (150 → 200) prioriza por Likes reales
+  ascendentes y luego sigue hasta la meta final.
 
 ## Baúl de contraseñas
 
@@ -157,7 +199,7 @@ AES-256-GCM) y `scripts/.fb-passwords.key` (llave). Ver
 ## Vigilante del lote
 
 ```powershell
-$env:CX_WATCH_GOAL='200'
+$env:CX_WATCH_GOAL='150'
 node scripts\watch-batch.js
 ```
 
@@ -195,21 +237,33 @@ Cómo se cuentan las reacciones (para que el número sea el real):
 Salvage y reporte (antes de vaciar o cambiar la cola):
 
 ```powershell
-node -e "const fs=require('fs');const cov=require('C:/AI Engine/control-x/scripts/fb-coverage.js');const q=JSON.parse(fs.readFileSync('C:/AI Engine/control-x/scripts/fb-queue.json','utf8'));const f='C:/AI Engine/control-x/scripts/fb-live.jsonl';const entries=fs.existsSync(f)?fs.readFileSync(f,'utf8').split(/\r?\n/).filter(Boolean).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(Boolean):[];const c=cov.load(q);cov.applyEntries(c,entries,'2000-01-01T00:00:00.000Z',q);cov.save(c,q);for(const p of q){const s=cov.summaryFor(c,[p]);console.log(p.url,'confirmados:',s.confirmed,'ya tenian:',s.already,'cubiertas:',s.confirmed+s.already,'pendientes:',s.pending,'fallidas:',s.failed);}"
+node scripts\fb-salvage.js
+# opcional: rescatar solo desde una marca de tiempo
+node scripts\fb-salvage.js --desde=2026-12-19T18:27:00.000Z
 ```
 
-`summaryFor(cov, posts)` devuelve `{ total, confirmed, already, skipped,
-pending, failed, impossible }`.
+`fb-salvage.js` vuelca `fb-live.jsonl` al ledger global (`fb-coverage.json`) y a
+`fb-state.json`, e imprime por publicación confirmados, ya tenían, pendientes,
+fallidas e imposibles. `summaryFor(cov, posts)` devuelve `{ total, confirmed,
+already, skipped, pending, failed, impossible }`.
 
 ## Detener todo
 
 `detener-todo.bat` (raíz) o manualmente:
 
-1. `POST http://127.0.0.1:8788/api/stop`
-2. Esperar ~5 s.
-3. Terminar los `node.exe` cuyo `CommandLine` coincida con
-   `puente\.js|fb-runner\.js|watch-batch\.js`.
-4. Verificar que no queden procesos y que 8787/8788 estén cerrados.
+1. Detener el monitor `fb-monitor-150.js` si está corriendo.
+2. `POST http://127.0.0.1:8788/api/stop`
+3. Esperar ~5 s.
+4. Terminar los `node.exe` cuyo `CommandLine` coincida con
+   `puente\.js|fb-runner\.js|watch-batch\.js|fb-monitor-150`.
+5. Terminar los `powershell.exe` de `adb-watchdog.ps1` si se quiere apagar todo.
+6. Verificar que no queden procesos y que 8787/8788 estén cerrados.
+
+Para un **corte controlado** (detener una publicación que llegó a 150 reales y
+seguir con las demás): matar monitor, detener con `/api/stop`, cerrar puertos,
+`node scripts\fb-salvage.js`, `node scripts\fb-stop-publication.js <url> <likes>`,
+borrar `fb-live.jsonl`/`fb-ledger.*`/`fb-password-live.json`/`fb-stuck.json`,
+`adb force-stop` de Facebook en los equipos y relanzar (ver `../README.md` 7.7).
 
 ## Rendimiento y equipos
 
@@ -227,7 +281,10 @@ pending, failed, impossible }`.
 `fb-report.js`, `fb-report-from-file.js` (informes), `validate-accounts.js`
 (valida nombres contra el baúl sin imprimir secretos), `preflight.js`
 (comprobaciones), `telegram-notify.js` (aviso por Telegram), `mantenimiento.js`
-(mantenimiento local), `x-runner.js` (X).
+(mantenimiento local), `x-runner.js` (X), `fb-monitor-150.js` (contador real),
+`fb-stop-publication.js` (detener una publicación), `fb-salvage.js` (rescatar
+avance), `fb-resolve-links.js` (resolver links), `fb-measure-reels-http.js`
+(reels por HTTP) y `adb-watchdog.ps1` (reconectar ADB).
 
 ## Preparar el repo para GitHub
 

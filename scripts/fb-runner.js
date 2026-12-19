@@ -27,7 +27,15 @@ const coverage = require('./fb-coverage');
 const QUEUE = path.join(__dirname, 'fb-queue.json');
 const STATE = path.join(__dirname, 'fb-state.json');
 const STUCK = path.join(__dirname, 'fb-stuck.json');
+// Conteo publico de reacciones por publicacion (se actualiza al revisar la UI
+// de la publicacion). Si existe, manda para la prioridad y la meta 150.
+const PUBLIC_COUNTS = path.join(__dirname, 'fb-public-counts.json');
 const GOAL = Number(process.env.CX_FB_GOAL || 100);
+// Meta final opcional (ej. 200). Si FINAL_GOAL > GOAL se trabaja en dos fases:
+//   1) prioridad: solo publicaciones con menos de GOAL Likes, de menor a mayor;
+//   2) cuando TODAS llegan a GOAL, se reanudan todas hasta FINAL_GOAL con todas
+//      las cuentas faltantes.
+const FINAL_GOAL = Math.max(GOAL, Number(process.env.CX_FB_FINAL_GOAL || GOAL) || GOAL);
 const CONC = Number(process.env.CX_FB_CONC || 0);
 const MAX_ROUNDS = Number(process.env.CX_FB_ROUNDS || 4);
 // 0 = tope automatico (meta/equipos + margen), >0 = fijo, -1 = todas.
@@ -264,8 +272,22 @@ function moveToStuck(posts, state, reason) {
   log('fb: ' + posts.length + ' publicacion(es) a fb-stuck.json (' + reason + ')');
 }
 
+function readPublicLikes() {
+  try {
+    const j = readJson(PUBLIC_COUNTS, {});
+    const src = (j && typeof j === 'object' && j.counts && typeof j.counts === 'object') ? j.counts : (j || {});
+    const out = {};
+    for (const [url, v] of Object.entries(src)) {
+      const n = Number(v && typeof v === 'object' ? v.likes : v);
+      if (Number.isFinite(n)) out[url] = n;
+    }
+    return out;
+  } catch (e) { return {}; }
+}
+
 async function main() {
-  log('--- FB runner listo (meta ' + GOAL + ', equipos ' +
+  log('--- FB runner listo (meta ' + GOAL +
+    (FINAL_GOAL > GOAL ? ', final ' + FINAL_GOAL : '') + ', equipos ' +
     (process.env.CX_FB_DEVICES || '1-20') + ', tope ' +
     (PER_DEVICE < 0 ? 'sin tope' : (PER_DEVICE || 'auto')) +
     ', lote max ' + MAX_BATCH + ', cola: ' + QUEUE + ')');
@@ -274,16 +296,55 @@ async function main() {
       const posts = readPosts();
       const state = loadState();
       const cov = coverage.load(posts);
+      const publicLikes = readPublicLikes();
+      const likesOf = (p) => Number.isFinite(publicLikes[p.url]) ? publicLikes[p.url] : count(state, p.url);
+      const belowGoal = (p) => {
+        const v = publicLikes[p.url];
+        return Number.isFinite(v) ? v < GOAL : count(state, p.url) < GOAL;
+      };
       // El canario corre aunque la publicacion ya haya llegado a la meta:
       // sirve para revisar el Like en un equipo antes del lote completo.
-      const pending = CANARY > 0
-        ? posts.slice(0, 20)
-        : posts.filter(p => count(state, p.url) < GOAL);
+      let pending;
+      let phase = 1;
+      if (CANARY > 0) {
+        pending = posts.slice(0, 20);
+      } else if (FINAL_GOAL > GOAL) {
+        // Fase 1: prioridad a las publicaciones con menos Likes reales (<GOAL),
+        // de menor a mayor. Las que ya llegaron a GOAL esperan a la fase final.
+        const below = posts
+          .filter(p => belowGoal(p))
+          .sort((a, b) => likesOf(a) - likesOf(b) || count(state, a.url) - count(state, b.url));
+        if (below.length) {
+          pending = below;
+          phase = 1;
+        } else {
+          phase = 2;
+          pending = posts
+            .filter(p => count(state, p.url) < FINAL_GOAL)
+            .sort((a, b) => likesOf(a) - likesOf(b) || count(state, a.url) - count(state, b.url));
+        }
+      } else {
+        pending = posts.filter(p => count(state, p.url) < FINAL_GOAL);
+      }
       if (!pending.length) { await sleep(30000); continue; }
 
       if (!(await waitIdle(WAIT_HOURS * 3600 * 1000, 'fb'))) continue;
 
+      const targetGoal = (FINAL_GOAL > GOAL && phase === 1) ? GOAL : FINAL_GOAL;
+      const removeDone = targetGoal >= FINAL_GOAL;
+      const goalReached = (p) => {
+        if (FINAL_GOAL > GOAL && phase === 1) {
+          const v = publicLikes[p.url];
+          if (Number.isFinite(v)) return v >= GOAL;
+        }
+        return count(state, p.url) >= targetGoal;
+      };
       const batch = pending.slice(0, MAX_BATCH);
+      if (FINAL_GOAL > GOAL) {
+        log('fb: fase ' + phase + ' meta ' + targetGoal + ' - ' + batch.length +
+          ' publicacion(es), de menor a mayor: ' +
+          batch.map(p => (Number.isFinite(publicLikes[p.url]) ? 'pub ' + publicLikes[p.url] : 'int ' + count(state, p.url)) + ' ' + (p.author || p.url)).join(' | '));
+      }
       const startCount = {};
       for (const p of batch) startCount[p.url] = count(state, p.url);
 
@@ -327,7 +388,7 @@ async function main() {
 
       // Reintentos: solo cuentas que fallaron en ese post.
       for (let round = 1; round <= MAX_ROUNDS; round++) {
-        const need = batch.filter(p => count(state, p.url) < GOAL);
+        const need = batch.filter(p => !goalReached(p));
         if (!need.length) break;
         let entries = await logEntries();
         let tried = 0;
@@ -356,7 +417,7 @@ async function main() {
       // Si falta y ya no hay cuentas pendientes, una pasada SIN tope antes de
       // darla por agotada: el tope pudo dejar cuentas sin usar.
       let entries = await logEntries();
-      const short = batch.filter(p => count(state, p.url) < GOAL);
+      const short = batch.filter(p => !goalReached(p));
       if (short.length) {
         const noPending = short.filter(p => {
           const c = ctx.get(p.url);
@@ -376,7 +437,7 @@ async function main() {
       for (const p of batch) {
         const n = count(state, p.url);
         log('fb: FINAL post=' + n + ' ' + p.url);
-        if (n >= GOAL) { doneUrls.push(p.url); continue; }
+        if (goalReached(p)) { doneUrls.push(p.url); continue; }
         const c = ctx.get(p.url);
         const logPending = c ? Object.keys(pendingFor(entries, c.baseT, c.k)).length : 0;
         const ledPending = Object.keys(coverage.pendingByPost(cov, [p])[p.url] || {}).length;
@@ -392,9 +453,12 @@ async function main() {
         coverage.save(cov, posts);
       }
 
-      if (doneUrls.length) {
+      if (doneUrls.length && removeDone) {
         writeJsonAtomic(QUEUE, readPosts().filter(p => !doneUrls.includes(p.url)));
-        log('fb: salieron ' + doneUrls.length + ' de la cola (meta ' + GOAL + ')');
+        log('fb: salieron ' + doneUrls.length + ' de la cola (meta ' + targetGoal + ')');
+      } else if (doneUrls.length && !removeDone) {
+        log('fb: ' + doneUrls.length + ' publicacion(es) llegaron a meta ' + targetGoal +
+          ' (siguen en cola para la fase final ' + FINAL_GOAL + ')');
       }
       if (exhausted.length) moveToStuck(exhausted, state, 'sin avance o sin cuentas nuevas');
       if (!doneUrls.length && !exhausted.length) {

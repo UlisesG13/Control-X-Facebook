@@ -40,6 +40,14 @@ scripts/fb-queue.json.bak
 scripts/fb-batch-*.json
 !scripts/fb-batch-current.json
 
+# Contador publico real y registros de mediciones (estado local, no es codigo)
+scripts/fb-public-counts.json
+scripts/fb-public-counts-backup-*.json
+scripts/fb-registro-*.md
+scripts/fb-registro-*.jsonl
+scripts/fb-reporte-*.md
+scripts/reels-medidos.json
+
 # Respaldos y copias
 *.bak
 *.bak-*
